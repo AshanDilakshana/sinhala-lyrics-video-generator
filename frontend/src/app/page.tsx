@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
+import Link from "next/link";
 import {
   PROJECT_STORAGE_KEY,
   clearPersistedProject,
@@ -58,10 +59,81 @@ type StylePreset =
 type LyricTransition =
   | "auto"
   | "word_fade"
+  | "word_highlight"
+  | "word_pop"
   | "soft_fade"
   | "pop_scale"
   | "slide_up"
   | "instant";
+
+const LYRIC_DISPLAY_STYLE_GROUPS: {
+  id: "word" | "line";
+  heading: string;
+  sublabel: string;
+  options: {
+    value: Exclude<LyricTransition, "auto">;
+    icon: string;
+    label: string;
+    desc: string;
+  }[];
+}[] = [
+  {
+    id: "word",
+    heading: "🎤 Sing-Along (Word-by-Word)",
+    sublabel: "Reveals as vocals sing",
+    options: [
+      {
+        value: "word_fade",
+        icon: "🌊",
+        label: "Word Reveal",
+        desc: "Fade in word by word",
+      },
+      {
+        value: "word_highlight",
+        icon: "✨",
+        label: "Karaoke Glow",
+        desc: "Highlight sung words",
+      },
+      {
+        value: "word_pop",
+        icon: "🎯",
+        label: "Single Word Pop",
+        desc: "Pop one word at a time",
+      },
+    ],
+  },
+  {
+    id: "line",
+    heading: "📄 Full Line (All at Once)",
+    sublabel: "Shows whole line together",
+    options: [
+      {
+        value: "soft_fade",
+        icon: "🌫️",
+        label: "Line Fade",
+        desc: "Smooth whole-line fade",
+      },
+      {
+        value: "pop_scale",
+        icon: "💥",
+        label: "Line Pop",
+        desc: "Whole-line scale bounce",
+      },
+      {
+        value: "slide_up",
+        icon: "⬆️",
+        label: "Slide Up",
+        desc: "Whole-line slide & fade",
+      },
+      {
+        value: "instant",
+        icon: "⚡",
+        label: "Line Instant",
+        desc: "Instant whole-line cut",
+      },
+    ],
+  },
+];
 type FrameLayout =
   | "rounded_square_card"
   | "rounded_portrait_card"
@@ -83,6 +155,15 @@ interface FontEntry {
   style_tag?: string;
   encoding?: string;
   supported_codepoints?: number[];
+  recommended_style?: {
+    font_size: number;
+    font_thickness: number;
+    font_brightness: number;
+    outline_width: number;
+    shadow_depth: number;
+    bold_text: boolean;
+    profile_tag?: string;
+  };
   sample_si?: string;
   url?: string;
   regular_url?: string;
@@ -163,19 +244,78 @@ const FM_VOWEL_SIGNS = new Set([
   "\u0dda", "\u0ddb", "\u0ddc", "\u0ddd", "\u0dde",
 ]);
 
+const FM_CURVED_PAAPILLA_CONSONANTS = new Set([
+  "\u0d9a", // ක
+  "\u0d9c", // ග
+  "\u0d9d", // ඝ
+  "\u0d9f", // ඟ
+  "\u0dad", // ත
+  "\u0db1", // න
+  "\u0db7", // භ
+  "\u0dc1", // ශ
+  "\u0dc3", // ස
+  "\u0dc4", // හ
+  "\u0dc6", // ෆ
+]);
+
+const FM_HALANT_LIGATURES: Record<string, number> = {
+  "\u0d9b": 0xc4, // ඛ්
+  "\u0da0": 0xc9, // ච්
+  "\u0da1": 0xfd, // ඡ්
+  "\u0da2": 0xca, // ජ්
+  "\u0da7": 0xdc, // ට්
+  "\u0da9": 0xe2, // ඩ්
+  "\u0dac": 0xe5, // ඬ්
+  "\u0db0": 0xe8, // ධ්
+  "\u0db6": 0xec, // බ්
+  "\u0db8": 0xef, // ම්
+  "\u0db9": 0xf2, // ඹ්
+  "\u0dbb": 0xbe, // ර්
+  "\u0dc0": 0xf5, // ව්
+};
+
 const FM_PRECOMPOSED_LIGATURES: Record<string, number> = {
-  "\u0d9a\u0dd2": 0xa2, // කි
-  "\u0d9a\u0dd3": 0xa3, // කී
+  // Keti ispilla (ි)
+  "\u0d9b\u0dd2": 0xc5, // ඛි
+  "\u0da0\u0dd2": 0xd1, // චි
+  "\u0da1\u0dd2": 0xfe, // ඡි
+  "\u0da2\u0dd2": 0xf0, // ජි
+  "\u0da7\u0dd2": 0xe1, // ටි
+  "\u0da8\u0dd2": 0xc0, // ඨි
+  "\u0da9\u0dd2": 0xe4, // ඩි
+  "\u0daa\u0dd2": 0xce, // ඪි
+  "\u0daf\u0dd2": 0xc8, // දි
+  "\u0db0\u0dd2": 0xea, // ධි
+  "\u0db6\u0dd2": 0xed, // බි
+  "\u0db8\u0dd2": 0xf1, // මි
+  "\u0db9\u0dd2": 0xf4, // ඹි
+  "\u0dbb\u0dd2": 0xdf, // රි
+  "\u0dc0\u0dd2": 0xfa, // වි
+  // Diga ispilla (ී)
+  "\u0d9b\u0dd3": 0xc7, // ඛී
+  "\u0da0\u0dd3": 0xd6, // චී
+  "\u0da1\u0dd3": 0xc2, // ඡී
+  "\u0da2\u0dd3": 0xd4, // ජී
+  "\u0da7\u0dd3": 0xe0, // ටී
+  "\u0da8\u0dd3": 0xc1, // ඨී
+  "\u0da9\u0dd3": 0xe3, // ඩී
+  "\u0daa\u0dd3": 0xd0, // ඪී
+  "\u0daf\u0dd3": 0xa7, // දී
+  "\u0db0\u0dd3": 0xeb, // ධී
+  "\u0db6\u0dd3": 0xee, // බී
+  "\u0db8\u0dd3": 0xf3, // මී
+  "\u0db9\u0dd3": 0xf6, // ඹී
+  "\u0dbb\u0dd3": 0xcd, // රී
+  "\u0dc0\u0dd3": 0xf9, // වී
+  // Keti & Diga paapilla (ු / ූ)
+  "\u0daf\u0dd4": 0xff, // දු
+  "\u0daf\u0dd6": 0xa5, // දූ
+  "\u0db3\u0dd4": 0xf7, // ඳු
+  "\u0db3\u0dd6": 0xaa, // ඳූ
   "\u0dbb\u0dd4": 0x2f, // රු
   "\u0dbb\u0dd6": 0x3f, // රූ
   "\u0dc5\u0dd4": 0xa8, // ළු
-  "\u0daf\u0dd4": 0xf8, // දු
-  "\u0daf\u0dd6": 0xde, // දූ
-  "\u0db8\u0dd2": 0xc7, // මි
-  "\u0db8\u0dd3": 0xda, // මී
-  "\u0dc0\u0dd2": 0xc9, // වි
-  "\u0dc0\u0dd3": 0xca, // වී
-  "\u0db3\u0dd4": 0x5c, // ඳු
+  "\u0dc5\u0dd6": 0xc6, // ළූ
 };
 
 /**
@@ -242,6 +382,7 @@ function unicodeToWijesekaraFm(
         base = "v";
       }
 
+      let isKsha = false;
       if (
         ch === "\u0d9a" &&
         i + 3 < n &&
@@ -251,6 +392,7 @@ function unicodeToWijesekaraFm(
         has(0xcb)
       ) {
         base = "\u00cb";
+        isKsha = true;
         i += 3;
       }
 
@@ -267,60 +409,94 @@ function unicodeToWijesekaraFm(
       }
 
       const sign = i + 1 < n ? text[i + 1] : "";
-      const prefix = repha ? "`" : "";
+      const rephaMark = repha ? "`" : "";
+      const useCurvedU =
+        (isKsha || FM_CURVED_PAAPILLA_CONSONANTS.has(ch)) && medial === "";
 
       if (sign === "\u0dca") {
-        out.push(prefix + base + medial + "a");
+        if (
+          !isKsha &&
+          medial !== "H" &&
+          ch in FM_HALANT_LIGATURES &&
+          has(FM_HALANT_LIGATURES[ch])
+        ) {
+          out.push(String.fromCharCode(FM_HALANT_LIGATURES[ch]) + medial + rephaMark);
+        } else {
+          out.push(base + medial + "a" + rephaMark);
+        }
         i += 2;
         continue;
       }
 
       if (!FM_VOWEL_SIGNS.has(sign)) {
-        out.push(prefix + base + medial);
+        out.push(base + medial + rephaMark);
         i += 1;
         continue;
       }
 
       const ligKey = ch + sign;
-      if (!medial && ligKey in FM_PRECOMPOSED_LIGATURES) {
-        const ligCp = FM_PRECOMPOSED_LIGATURES[ligKey];
-        if (has(ligCp)) {
-          out.push(prefix + String.fromCharCode(ligCp));
+      if (!isKsha && medial !== "H" && ligKey in FM_PRECOMPOSED_LIGATURES) {
+        if (medial === "" || sign === "\u0dd2" || sign === "\u0dd3") {
+          const ligCp = FM_PRECOMPOSED_LIGATURES[ligKey];
+          if (has(ligCp)) {
+            out.push(String.fromCharCode(ligCp) + medial + rephaMark);
+            i += 2;
+            continue;
+          }
+        }
+        if (medial === "" && ligKey === "\u0db3\u0dd4" && has(0x5c)) {
+          out.push("\\" + rephaMark);
+          i += 2;
+          continue;
+        }
+        if (medial === "" && ligKey === "\u0daf\u0dd4" && has(0xf8)) {
+          out.push(String.fromCharCode(0xf8) + rephaMark);
           i += 2;
           continue;
         }
       }
 
       if (sign === "\u0dcf") {
-        out.push(prefix + base + medial + "d");
+        out.push(base + medial + rephaMark + "d");
       } else if (sign === "\u0dd0") {
-        out.push(prefix + base + medial + "e");
+        out.push(base + medial + rephaMark + "e");
       } else if (sign === "\u0dd1") {
-        out.push(prefix + base + medial + "E");
+        out.push(base + medial + rephaMark + "E");
       } else if (sign === "\u0dd2") {
-        out.push(prefix + base + medial + "s");
+        out.push(base + medial + "s" + rephaMark);
       } else if (sign === "\u0dd3") {
-        out.push(prefix + base + medial + "S");
+        out.push(base + medial + "S" + rephaMark);
       } else if (sign === "\u0dd4") {
-        out.push(prefix + base + medial + "q");
+        out.push(base + medial + (useCurvedU ? "=" : "q") + rephaMark);
       } else if (sign === "\u0dd6") {
-        out.push(prefix + base + medial + "Q");
+        out.push(base + medial + (useCurvedU ? "+" : "Q") + rephaMark);
       } else if (sign === "\u0dd8") {
-        out.push(prefix + base + medial + "D");
+        out.push(base + medial + rephaMark + "D");
       } else if (sign === "\u0df2") {
-        out.push(prefix + base + medial + "DD");
+        out.push(base + medial + rephaMark + "DD");
       } else if (sign === "\u0dd9") {
-        out.push("f" + prefix + base + medial);
+        out.push("f" + base + medial + rephaMark);
       } else if (sign === "\u0dda") {
-        out.push("f" + prefix + base + medial + "a");
+        if (
+          !isKsha &&
+          medial !== "H" &&
+          ch in FM_HALANT_LIGATURES &&
+          has(FM_HALANT_LIGATURES[ch])
+        ) {
+          out.push(
+            "f" + String.fromCharCode(FM_HALANT_LIGATURES[ch]) + medial + rephaMark
+          );
+        } else {
+          out.push("f" + base + medial + "a" + rephaMark);
+        }
       } else if (sign === "\u0ddb") {
-        out.push("ff" + prefix + base + medial);
+        out.push("ff" + base + medial + rephaMark);
       } else if (sign === "\u0ddc") {
-        out.push("f" + prefix + base + medial + "d");
+        out.push("f" + base + medial + rephaMark + "d");
       } else if (sign === "\u0ddd") {
-        out.push("f" + prefix + base + medial + "da");
+        out.push("f" + base + medial + rephaMark + "da");
       } else if (sign === "\u0dde") {
-        out.push("f" + prefix + base + medial + "D");
+        out.push("f" + base + medial + rephaMark + "D");
       }
       i += 2;
       continue;
@@ -603,6 +779,7 @@ export default function TikTokLyricsVideoEditor() {
   const [visualFetchProgress, setVisualFetchProgress] = useState<number>(0);
   const [visualFetchMsg, setVisualFetchMsg] = useState<string | null>(null);
   const [visualFetchQuality, setVisualFetchQuality] = useState<string>("best");
+  const [visualFetchIncludeAudio, setVisualFetchIncludeAudio] = useState<boolean>(true);
   const [visualQualityOptions, setVisualQualityOptions] = useState<
     { value: string; label: string }[]
   >([{ value: "best", label: "✨ Best Available (Auto)" }]);
@@ -617,6 +794,26 @@ export default function TikTokLyricsVideoEditor() {
   const [videoSegments, setVideoSegments] = useState<{ start: number; end: number }[]>([]);
   const [selectedVideoSegmentIdx, setSelectedVideoSegmentIdx] = useState<number | null>(null);
   const [isVideoBladeMode, setIsVideoBladeMode] = useState<boolean>(false);
+  const [isAudioLinkedToVideo, setIsAudioLinkedToVideo] = useState<boolean>(false);
+  const hasUserToggledAudioLinkRef = useRef<boolean>(false);
+  const videoTrackRef = useRef<HTMLDivElement | null>(null);
+  const playheadLineRef = useRef<HTMLDivElement | null>(null);
+  const lastHoverScrubMsRef = useRef<number>(0);
+  const [videoHoverRazor, setVideoHoverRazor] = useState<{
+    timelineSec: number;
+    sourceSec: number;
+    leftPct: number;
+    segIdx: number;
+  } | null>(null);
+  const [dragVideoTrimState, setDragVideoTrimState] = useState<{
+    segIdx: number;
+    edge: "left" | "right";
+    startX: number;
+    origStart: number;
+    origEnd: number;
+    origTotalDur: number;
+    moved: boolean;
+  } | null>(null);
   const [loopMode, setLoopMode] = useState<LoopMode>("crossfade");
   const [videoZoom, setVideoZoom] = useState<number>(1.0);
   const [videoPosXPercent, setVideoPosXPercent] = useState<number>(50);
@@ -787,6 +984,7 @@ export default function TikTokLyricsVideoEditor() {
   const [onlineFontCatalog, setOnlineFontCatalog] = useState<OnlineCatalogFont[]>([]);
   const [defaultFontFamily, setDefaultFontFamily] = useState<string>("Sinhala Sangam MN");
   const [selectedFontFamily, setSelectedFontFamily] = useState<string>("Sinhala Sangam MN");
+  const [autoOptimizeFontStyle, setAutoOptimizeFontStyle] = useState<boolean>(true);
   const [fontPreviewSampleText, setFontPreviewSampleText] = useState<string>(
     "මගේ අභියස ලෝකයක් තියා"
   );
@@ -894,13 +1092,33 @@ export default function TikTokLyricsVideoEditor() {
     }
   };
 
+  const applyFontStudioProfile = (font: FontEntry, notify = false) => {
+    const rec = font.recommended_style;
+    if (!rec) return;
+    setFontSize(rec.font_size);
+    setFontThickness(rec.font_thickness);
+    setFontBrightness(rec.font_brightness);
+    setOutlineWidth(rec.outline_width);
+    setShadowDepth(rec.shadow_depth);
+    setBoldText(rec.bold_text);
+    if (notify) {
+      showToast(
+        `Applied ${rec.profile_tag || "Studio HD"} quality profile for ${font.family}`
+      );
+    }
+  };
+
   const handleSelectFont = (font: FontEntry) => {
     setSelectedFontFamily(font.family);
-    const famLow = font.family.toLowerCase();
-    if (famLow.includes("regular") && !famLow.includes("bold")) {
-      setBoldText(false);
-    } else if (famLow.includes("bold")) {
-      setBoldText(true);
+    if (autoOptimizeFontStyle && font.recommended_style) {
+      applyFontStudioProfile(font, false);
+    } else {
+      const famLow = font.family.toLowerCase();
+      if (famLow.includes("regular") && !famLow.includes("bold")) {
+        setBoldText(false);
+      } else if (famLow.includes("bold")) {
+        setBoldText(true);
+      }
     }
     setActivePreviewTab("canvas");
     setFontPreviewAnimKey((prev) => prev + 1);
@@ -1152,6 +1370,9 @@ export default function TikTokLyricsVideoEditor() {
       } else {
         setVideoSegments([]);
       }
+      if (typeof cfg.link_audio_to_video_cuts === "boolean") {
+        setIsAudioLinkedToVideo(cfg.link_audio_to_video_cuts);
+      }
       if (typeof cfg.loop_mode === "string") setLoopMode(cfg.loop_mode as LoopMode);
       if (typeof cfg.video_zoom === "number") setVideoZoom(cfg.video_zoom);
       if (typeof cfg.video_pos_x_percent === "number") setVideoPosXPercent(cfg.video_pos_x_percent);
@@ -1314,6 +1535,9 @@ export default function TikTokLyricsVideoEditor() {
           if (typeof s.clipTrimStart === "number") setClipTrimStart(s.clipTrimStart);
           if (typeof s.clipTrimEnd === "number") setClipTrimEnd(s.clipTrimEnd);
           if (Array.isArray(s.videoSegments)) setVideoSegments(s.videoSegments);
+          if (typeof s.isAudioLinkedToVideo === "boolean") {
+            setIsAudioLinkedToVideo(s.isAudioLinkedToVideo);
+          }
           if (typeof s.loopMode === "string") setLoopMode(s.loopMode);
           if (typeof s.videoZoom === "number") setVideoZoom(s.videoZoom);
           if (typeof s.videoPosXPercent === "number") setVideoPosXPercent(s.videoPosXPercent);
@@ -1377,6 +1601,12 @@ export default function TikTokLyricsVideoEditor() {
           if (typeof s.frameLayout === "string") setFrameLayout(s.frameLayout);
           if (typeof s.colorGrade === "string") setColorGrade(s.colorGrade);
           if (typeof s.stylePreset === "string") setStylePreset(s.stylePreset);
+          if (typeof s.lyricTransition === "string") {
+            setLyricTransition(s.lyricTransition as LyricTransition);
+          }
+          if (typeof s.lyricAnimationSpeed === "number") {
+            setLyricAnimationSpeed(s.lyricAnimationSpeed);
+          }
           if (typeof s.blurInterval === "number") setBlurInterval(s.blurInterval);
           if (typeof s.cornerRadius === "number") setCornerRadius(s.cornerRadius);
           if (typeof s.watermarkText === "string") setWatermarkText(s.watermarkText);
@@ -1466,6 +1696,7 @@ export default function TikTokLyricsVideoEditor() {
       clipTrimStart,
       clipTrimEnd,
       videoSegments,
+      isAudioLinkedToVideo,
       loopMode,
       videoZoom,
       videoPosXPercent,
@@ -1509,6 +1740,8 @@ export default function TikTokLyricsVideoEditor() {
       frameLayout,
       colorGrade,
       stylePreset,
+      lyricTransition,
+      lyricAnimationSpeed,
       blurInterval,
       cornerRadius,
       watermarkText,
@@ -1584,6 +1817,8 @@ export default function TikTokLyricsVideoEditor() {
     frameLayout,
     colorGrade,
     stylePreset,
+    lyricTransition,
+    lyricAnimationSpeed,
     blurInterval,
     cornerRadius,
     watermarkText,
@@ -1604,6 +1839,7 @@ export default function TikTokLyricsVideoEditor() {
       clipTrimStart,
       clipTrimEnd,
       videoSegments,
+      isAudioLinkedToVideo,
       loopMode,
       videoZoom,
       videoPosXPercent,
@@ -1637,6 +1873,8 @@ export default function TikTokLyricsVideoEditor() {
       frameLayout,
       colorGrade,
       stylePreset,
+      lyricTransition,
+      lyricAnimationSpeed,
       blurInterval,
       cornerRadius,
       watermarkText,
@@ -1657,6 +1895,9 @@ export default function TikTokLyricsVideoEditor() {
       setClipTrimStart(s.clipTrimStart ?? 0);
       setClipTrimEnd(s.clipTrimEnd ?? 0);
       setVideoSegments(Array.isArray(s.videoSegments) ? s.videoSegments : []);
+      if (typeof s.isAudioLinkedToVideo === "boolean") {
+        setIsAudioLinkedToVideo(s.isAudioLinkedToVideo);
+      }
       setLoopMode(s.loopMode ?? "crossfade");
       setVideoZoom(s.videoZoom ?? 1.0);
       setVideoPosXPercent(typeof s.videoPosXPercent === "number" ? s.videoPosXPercent : 50);
@@ -1690,6 +1931,8 @@ export default function TikTokLyricsVideoEditor() {
       setFrameLayout(s.frameLayout ?? "rounded_square_card");
       setColorGrade(s.colorGrade ?? "golden_sunset");
       setStylePreset(s.stylePreset ?? "rw_aesthetic_sinhala");
+      setLyricTransition((s.lyricTransition as LyricTransition) ?? "auto");
+      setLyricAnimationSpeed(s.lyricAnimationSpeed ?? 1.0);
       setBlurInterval(s.blurInterval ?? 0);
       setCornerRadius(s.cornerRadius ?? 48);
       setWatermarkText(s.watermarkText ?? "The_Black Hart 🖤");
@@ -1773,6 +2016,8 @@ export default function TikTokLyricsVideoEditor() {
     frameLayout,
     colorGrade,
     stylePreset,
+    lyricTransition,
+    lyricAnimationSpeed,
     blurInterval,
     cornerRadius,
     watermarkText,
@@ -2059,10 +2304,18 @@ export default function TikTokLyricsVideoEditor() {
     ready: boolean;
     engine: string;
     customFonts: number;
+    gpuActive: boolean;
+    gpuName: string | null;
+    videoEncoder: string;
+    aiDevice: string;
   }>({
     ready: true,
     engine: "FFmpeg + HarfBuzz",
     customFonts: 0,
+    gpuActive: false,
+    gpuName: null,
+    videoEncoder: "libx264",
+    aiDevice: "cpu",
   });
 
   useEffect(() => {
@@ -2077,6 +2330,10 @@ export default function TikTokLyricsVideoEditor() {
             ready: Boolean(data.ffmpeg_ready),
             engine: data.engine || "FFmpeg + HarfBuzz",
             customFonts: Number(data.custom_fonts_count || 0),
+            gpuActive: Boolean(data.gpu_active),
+            gpuName: typeof data.gpu_name === "string" ? data.gpu_name : null,
+            videoEncoder: String(data.video_encoder || "libx264"),
+            aiDevice: String(data.ai_device || "cpu"),
           });
         }
       } catch {
@@ -2647,6 +2904,48 @@ export default function TikTokLyricsVideoEditor() {
         },
       ];
 
+  const keptVideoTimelineLen = Math.max(
+    0.5,
+    Number(
+      effectiveVideoSegments
+        .reduce(
+          (acc, s) => acc + Math.max(0.2, (s.end - s.start) / Math.max(0.5, clipSpeed || 1.0)),
+          0
+        )
+        .toFixed(2)
+    )
+  );
+
+  // When audio & video come from the same media (or user linked them), cutting/trimming the video
+  // cuts the audio, timeline duration, and captions together instead of looping over the full song!
+  const isEffectiveLinkedAv =
+    isAudioLinkedToVideo &&
+    visualClips.length > 0 &&
+    (visualClips.length === 1 || selectedSingleClipIdx !== null) &&
+    detectedClipDuration > 0;
+
+  const mapSourceIntervalToEditedIntervals = (
+    srcStart: number,
+    srcEnd: number
+  ): { start: number; end: number }[] => {
+    const speed = Math.max(0.5, clipSpeed || 1.0);
+    const out: { start: number; end: number }[] = [];
+    let accum = 0;
+    for (const seg of effectiveVideoSegments) {
+      const segDur = Math.max(0.2, (seg.end - seg.start) / speed);
+      const ovStart = Math.max(srcStart, seg.start);
+      const ovEnd = Math.min(srcEnd, seg.end);
+      if (ovEnd > ovStart + 0.05) {
+        out.push({
+          start: Number((accum + (ovStart - seg.start) / speed).toFixed(2)),
+          end: Number((accum + (ovEnd - seg.start) / speed).toFixed(2)),
+        });
+      }
+      accum += segDur;
+    }
+    return out;
+  };
+
   const syncTrimFromSegments = (segs: { start: number; end: number }[]) => {
     setVideoSegments(segs);
     if (segs.length === 1) {
@@ -2660,25 +2959,68 @@ export default function TikTokLyricsVideoEditor() {
     }
   };
 
-  const mapTimelineSecToVideoSourceSec = (timelineSec: number): number => {
+  const resolveTimelinePosToVideoSegment = (
+    timelineSec: number
+  ): {
+    segIdx: number;
+    sourceSec: number;
+    segStartTimeline: number;
+    segEndTimeline: number;
+    loopIdx: number;
+  } | null => {
     const segs = effectiveVideoSegments;
-    if (!segs.length) return 0;
+    if (!segs.length) return null;
     const speed = Math.max(0.5, clipSpeed || 1.0);
     const totalKept = Math.max(
-      0.3,
+      0.2,
       segs.reduce((acc, s) => acc + Math.max(0.2, (s.end - s.start) / speed), 0)
     );
-    const loopOffset = ((timelineSec % totalKept) + totalKept) % totalKept;
+    const safeT = Math.max(0, timelineSec);
+    const loopIdx = Math.floor(safeT / totalKept);
+    const loopOffset = safeT - loopIdx * totalKept;
     let accum = 0;
     for (let i = 0; i < segs.length; i++) {
       const segDur = Math.max(0.2, (segs[i].end - segs[i].start) / speed);
-      if (loopOffset <= accum + segDur + 0.01 || i === segs.length - 1) {
+      if (loopOffset <= accum + segDur + 0.005 || i === segs.length - 1) {
         const localOff = Math.max(0, Math.min(segDur, loopOffset - accum));
-        return Number((segs[i].start + localOff * speed).toFixed(2));
+        const sourceSec = Number(
+          Math.max(segs[i].start, Math.min(segs[i].end, segs[i].start + localOff * speed)).toFixed(2)
+        );
+        return {
+          segIdx: i,
+          sourceSec,
+          segStartTimeline: Number((loopIdx * totalKept + accum).toFixed(2)),
+          segEndTimeline: Number((loopIdx * totalKept + accum + segDur).toFixed(2)),
+          loopIdx,
+        };
       }
       accum += segDur;
     }
-    return segs[0].start;
+    return null;
+  };
+
+  const getSegmentTimelineStart = (segIdx: number): number => {
+    const speed = Math.max(0.5, clipSpeed || 1.0);
+    let accum = 0;
+    for (let i = 0; i < segIdx && i < effectiveVideoSegments.length; i++) {
+      accum += Math.max(0.2, (effectiveVideoSegments[i].end - effectiveVideoSegments[i].start) / speed);
+    }
+    return Number(accum.toFixed(2));
+  };
+
+  const getActivePlayheadSec = (): number => {
+    if (isEffectiveLinkedAv) {
+      return Number((currentTimeRef.current || currentAudioTime || 0).toFixed(2));
+    }
+    if (songPreviewUrl && audioRef.current && !audioRef.current.paused) {
+      return Number(audioRef.current.currentTime.toFixed(2));
+    }
+    return Number((currentAudioTime || 0).toFixed(2));
+  };
+
+  const mapTimelineSecToVideoSourceSec = (timelineSec: number): number => {
+    const resolved = resolveTimelinePosToVideoSegment(timelineSec);
+    return resolved ? resolved.sourceSec : effectiveVideoSegments[0]?.start ?? 0;
   };
 
   const handleStopFetchVisualClip = () => {
@@ -2752,7 +3094,11 @@ export default function TikTokLyricsVideoEditor() {
     const progressId = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
     setIsFetchingVisualClip(true);
     setVisualFetchProgress(4);
-    setVisualFetchMsg("Connecting & starting video download...");
+    setVisualFetchMsg(
+      visualFetchIncludeAudio
+        ? "Connecting & downloading video + sound..."
+        : "Connecting & starting video download..."
+    );
     setUiError(null);
 
     const pollTimer = window.setInterval(async () => {
@@ -2779,6 +3125,8 @@ export default function TikTokLyricsVideoEditor() {
       formData.append("video_url", cleanUrl);
       formData.append("progress_id", progressId);
       formData.append("quality", visualFetchQuality);
+      formData.append("include_audio", String(visualFetchIncludeAudio));
+      formData.append("language", language);
       const res = await fetch(`${API_BASE}/api/fetch-visual-clip`, {
         method: "POST",
         body: formData,
@@ -2810,11 +3158,78 @@ export default function TikTokLyricsVideoEditor() {
       });
 
       userModifiedMediaRef.current = true;
-      setVisualClips((prev) => [...prev, clipFile]);
       setVisualFetchUrl("");
-      const msg = `✅ Loaded video "${safeFileName}" (${data.duration}s)!`;
-      setVisualFetchMsg(msg);
-      showToast(msg);
+
+      const songData = visualFetchIncludeAudio ? data.song : null;
+      if (songData && songData.song_id) {
+        // Video + extracted sound come from the exact same link:
+        // Load as a clean linked A/V clip so cutting the video also cuts audio & timeline duration!
+        setVisualClips([clipFile]);
+        setSelectedSingleClipIdx(null);
+        setVideoSegments([]);
+        setSelectedVideoSegmentIdx(null);
+        setClipTrimStart(0);
+        setClipTrimEnd(0);
+        if (typeof data.duration === "number" && data.duration > 0) {
+          setDetectedClipDuration(Number(data.duration.toFixed(2)));
+        }
+        hasUserToggledAudioLinkRef.current = false;
+        setIsAudioLinkedToVideo(true);
+
+        if (audioRef.current) {
+          audioRef.current.pause();
+          audioRef.current.currentTime = 0;
+        }
+        setIsAudioPlaying(false);
+        setCurrentAudioTime(0);
+        setSongSourceMode("url");
+        setSongUrl(cleanUrl);
+        setSongFile(null);
+        setCachedSongId(songData.song_id);
+        setSongPreviewUrl(`${API_BASE}${songData.audio_preview_url}`);
+        setFetchedSongDuration(songData.duration);
+        setRawSongDuration(songData.raw_duration ?? songData.duration);
+        const effectiveStart =
+          typeof songData.audio_start_sec === "number" ? songData.audio_start_sec : 0;
+        setAppliedAudioStartSec(effectiveStart);
+        setAudioStartSec(effectiveStart);
+        setAudioStartText(formatMmSs(effectiveStart));
+        setAudioMaxDurationSec(0);
+        setDetectedLyricsSource(songData.lyrics_source || null);
+        if (songData.title) {
+          setSongName(songData.title);
+        }
+        setArtistName(typeof songData.artist === "string" ? songData.artist : "");
+        setSelectedStartLineIdx(-1);
+
+        const alignedLines = Array.isArray(songData.aligned_lines) ? songData.aligned_lines : [];
+        if (alignedLines.length > 0) {
+          setEditableTimeline(alignedLines);
+          setSelectedCaptionIdx(0);
+        } else {
+          setEditableTimeline([]);
+        }
+        setManualLyrics(
+          typeof songData.fetched_lyrics === "string" ? songData.fetched_lyrics : ""
+        );
+
+        const sourceInfo = songData.lyrics_source ? ` via ${songData.lyrics_source}` : "";
+        const syncMsg = `Synced "${songData.title || rawName}" (${songData.duration}s)${sourceInfo} with ${alignedLines.length} caption lines!`;
+        setSongFetchMsg(syncMsg);
+        const msg = `✅ Loaded video + sound "${songData.title || safeFileName}" (${data.duration}s) & added ${alignedLines.length} synced lyrics${sourceInfo}!`;
+        setVisualFetchMsg(msg);
+        showToast(msg);
+      } else if (visualFetchIncludeAudio && data.audio_warning) {
+        setVisualClips((prev) => [...prev, clipFile]);
+        const msg = `✅ Loaded video "${safeFileName}" (${data.duration}s) — audio/lyrics skipped (${data.audio_warning})`;
+        setVisualFetchMsg(msg);
+        showToast(msg);
+      } else {
+        setVisualClips((prev) => [...prev, clipFile]);
+        const msg = `✅ Loaded video "${safeFileName}" (${data.duration}s)!`;
+        setVisualFetchMsg(msg);
+        showToast(msg);
+      }
     } catch (err: any) {
       window.clearInterval(pollTimer);
       if (err?.name === "AbortError") {
@@ -2841,7 +3256,7 @@ export default function TikTokLyricsVideoEditor() {
     keepBladeOn = false
   ) => {
     if (visualClips.length === 0) {
-      showToast("Upload a video clip first to use the Cut / Blade tool");
+      showToast("Upload a video clip first to use the Split / Razor tool");
       return;
     }
     if (
@@ -2854,13 +3269,14 @@ export default function TikTokLyricsVideoEditor() {
     const segs = [...effectiveVideoSegments];
     const targetIdx = segs[segIdx] ? segIdx : 0;
     const chosenSeg = segs[targetIdx];
-    if (!chosenSeg || chosenSeg.end - chosenSeg.start < 0.6) {
-      showToast("Selected video part is too short to split further");
+    if (!chosenSeg || chosenSeg.end - chosenSeg.start < 0.5) {
+      showToast("Selected video part is too short to split further (min 0.5s)");
       return;
     }
-    let cutSourceSec = Number(rawCutSourceSec.toFixed(2));
-    if (cutSourceSec <= chosenSeg.start + 0.25 || cutSourceSec >= chosenSeg.end - 0.25) {
-      cutSourceSec = Number(((chosenSeg.start + chosenSeg.end) / 2).toFixed(2));
+    const cutSourceSec = Number(rawCutSourceSec.toFixed(2));
+    if (cutSourceSec <= chosenSeg.start + 0.2 || cutSourceSec >= chosenSeg.end - 0.2) {
+      showToast("Move the playhead or razor at least 0.2s inside a video part to split");
+      return;
     }
     const leftPart = { start: chosenSeg.start, end: cutSourceSec };
     const rightPart = { start: cutSourceSec, end: chosenSeg.end };
@@ -2869,61 +3285,28 @@ export default function TikTokLyricsVideoEditor() {
     setSelectedVideoSegmentIdx(targetIdx + 1);
     if (!keepBladeOn) {
       setIsVideoBladeMode(false);
+      setVideoHoverRazor(null);
     }
     showToast(
-      `✂️ Cut video at ${cutSourceSec.toFixed(1)}s → Part #${targetIdx + 1} (${leftPart.start.toFixed(1)}s–${leftPart.end.toFixed(1)}s) & Part #${targetIdx + 2} (${rightPart.start.toFixed(1)}s–${rightPart.end.toFixed(1)}s). Click unwanted part & press 🗑️ Delete!`
+      `✂️ Split at ${cutSourceSec.toFixed(2)}s → Part #${targetIdx + 1} (${leftPart.start.toFixed(1)}s–${leftPart.end.toFixed(1)}s) & Part #${targetIdx + 2} (${rightPart.start.toFixed(1)}s–${rightPart.end.toFixed(1)}s)`
     );
   };
 
-  const handleBladeVideoAtTime = (explicitTimelineSec?: number) => {
+  const handleBladeVideoAtTime = (explicitTimelineSec?: number, keepBladeOn = false) => {
     if (visualClips.length === 0) {
-      showToast("Upload a video clip first to use the Blade tool");
+      showToast("Upload a video clip first to use the Split / Razor tool");
       return;
     }
-    const segs = [...effectiveVideoSegments];
-    const speed = Math.max(0.5, clipSpeed || 1.0);
-    const totalKeptTimelineDur = Math.max(
-      0.5,
-      segs.reduce((acc, s) => acc + Math.max(0.2, (s.end - s.start) / speed), 0)
-    );
-    const activeTimelineSec = Math.max(audioRef.current?.currentTime ?? 0, currentAudioTime ?? 0);
-    const rawPlayhead =
+    const playheadSec =
       explicitTimelineSec !== undefined
-        ? explicitTimelineSec
-        : activeTimelineSec > 0.15
-          ? Number(activeTimelineSec.toFixed(2))
-          : Number((previewVideoRef.current?.currentTime ?? 0).toFixed(2));
-    const loopOffset = ((rawPlayhead % totalKeptTimelineDur) + totalKeptTimelineDur) % totalKeptTimelineDur;
-
-    let accum = 0;
-    let targetIdx = selectedVideoSegmentIdx !== null && segs[selectedVideoSegmentIdx] ? selectedVideoSegmentIdx : 0;
-    let cutSourceSec: number | null = null;
-
-    for (let i = 0; i < segs.length; i++) {
-      const segDurTimeline = Math.max(0.2, (segs[i].end - segs[i].start) / speed);
-      if (loopOffset >= accum + 0.15 && loopOffset <= accum + segDurTimeline - 0.15) {
-        targetIdx = i;
-        cutSourceSec = Number((segs[i].start + (loopOffset - accum) * speed).toFixed(2));
-        break;
-      }
-      accum += segDurTimeline;
+        ? Number(explicitTimelineSec.toFixed(2))
+        : getActivePlayheadSec();
+    const resolved = resolveTimelinePosToVideoSegment(playheadSec);
+    if (!resolved) {
+      showToast("Move the playhead inside a video part to split");
+      return;
     }
-
-    const chosenSeg = segs[targetIdx] || segs[0];
-    if (
-      cutSourceSec === null ||
-      cutSourceSec <= chosenSeg.start + 0.25 ||
-      cutSourceSec >= chosenSeg.end - 0.25
-    ) {
-      const liveVidTime = previewVideoRef.current?.currentTime ?? 0;
-      if (liveVidTime > chosenSeg.start + 0.25 && liveVidTime < chosenSeg.end - 0.25) {
-        cutSourceSec = Number(liveVidTime.toFixed(2));
-      } else {
-        cutSourceSec = Number(((chosenSeg.start + chosenSeg.end) / 2).toFixed(2));
-      }
-    }
-
-    handleBladeVideoSegmentAtSourceTime(targetIdx, cutSourceSec);
+    handleBladeVideoSegmentAtSourceTime(resolved.segIdx, resolved.sourceSec, keepBladeOn);
   };
 
   const handleDeleteVideoSegment = (explicitIdx?: number) => {
@@ -2932,16 +3315,17 @@ export default function TikTokLyricsVideoEditor() {
       return;
     }
     const segs = [...effectiveVideoSegments];
+    const resolvedAtPlayhead = resolveTimelinePosToVideoSegment(getActivePlayheadSec());
     const targetIdx =
       explicitIdx !== undefined
         ? explicitIdx
         : selectedVideoSegmentIdx !== null && segs[selectedVideoSegmentIdx]
           ? selectedVideoSegmentIdx
-          : 0;
+          : resolvedAtPlayhead?.segIdx ?? 0;
 
     if (segs.length <= 1) {
       showToast(
-        "✂️ Split the video first with Blade / Razor (or use Trim [ In / Out ]) to remove a section. To remove the video file, use Tab 1 Media."
+        "Split the video first with Razor (C) or Split (Ctrl+B) to delete an unwanted section"
       );
       return;
     }
@@ -2952,11 +3336,32 @@ export default function TikTokLyricsVideoEditor() {
     const nextSel = Math.min(targetIdx, nextSegs.length - 1);
     setSelectedVideoSegmentIdx(nextSel);
     setIsVideoBladeMode(false);
+    setVideoHoverRazor(null);
+
+    // Compute exact timeline seam where the deleted segment used to sit & snap preview cleanly
+    const speed = Math.max(0.5, clipSpeed || 1.0);
+    let seamTimelineSec = 0;
+    for (let i = 0; i < nextSel; i++) {
+      seamTimelineSec += Math.max(0.2, (nextSegs[i].end - nextSegs[i].start) / speed);
+    }
+    const newTotalKept = nextSegs.reduce(
+      (acc, s) => acc + Math.max(0.2, (s.end - s.start) / speed),
+      0
+    );
+    seamTimelineSec = Number(Math.min(seamTimelineSec, Math.max(0, newTotalKept - 0.05)).toFixed(2));
+    currentTimeRef.current = seamTimelineSec;
+    setCurrentAudioTime(seamTimelineSec);
+    const seamSourceSec = nextSegs[nextSel]?.start ?? 0;
+    if (audioRef.current) {
+      audioRef.current.currentTime = isEffectiveLinkedAv
+        ? seamSourceSec
+        : Math.min(seamTimelineSec, audioRef.current.duration || seamTimelineSec);
+    }
     if (previewVideoRef.current && nextSegs[nextSel]) {
-      previewVideoRef.current.currentTime = nextSegs[nextSel].start;
+      previewVideoRef.current.currentTime = seamSourceSec;
     }
     showToast(
-      `🗑️ Deleted video part #${targetIdx + 1} (${removed.start.toFixed(1)}s–${removed.end.toFixed(1)}s)`
+      `🗑️ Deleted Part #${targetIdx + 1} (${removed.start.toFixed(1)}s–${removed.end.toFixed(1)}s) • Kept ${formatTimecode(newTotalKept)} • Ctrl+Z to undo`
     );
   };
 
@@ -2965,6 +3370,10 @@ export default function TikTokLyricsVideoEditor() {
     setSelectedVideoSegmentIdx(null);
     setClipTrimStart(0);
     setClipTrimEnd(0);
+    setVideoHoverRazor(null);
+    if (previewVideoRef.current) {
+      previewVideoRef.current.currentTime = 0;
+    }
     showToast("🔄 Restored full original main video");
   };
 
@@ -2973,22 +3382,50 @@ export default function TikTokLyricsVideoEditor() {
       showToast("Upload a video clip first to trim");
       return;
     }
-    const rawPlayhead = Number((audioRef.current?.currentTime ?? currentAudioTime ?? 0).toFixed(2));
-    const srcSec = mapTimelineSecToVideoSourceSec(rawPlayhead);
+    const segs = [...effectiveVideoSegments];
+    const playheadSec = getActivePlayheadSec();
+    const resolved = resolveTimelinePosToVideoSegment(playheadSec);
+    if (!resolved || !segs[resolved.segIdx]) {
+      showToast("Move the playhead inside a video part to trim");
+      return;
+    }
+    const targetIdx = resolved.segIdx;
+    const targetSeg = segs[targetIdx];
+    const srcSec = resolved.sourceSec;
     const maxEnd = Math.max(1.0, detectedClipDuration || baseRawClipDur);
-    const curStart = effectiveVideoSegments[0]?.start ?? 0;
-    const curEnd = effectiveVideoSegments[effectiveVideoSegments.length - 1]?.end ?? maxEnd;
 
     if (edge === "in") {
-      const nextStart = Math.max(0, Math.min(srcSec, curEnd - 0.5));
-      syncTrimFromSegments([{ start: nextStart, end: curEnd }]);
-      setSelectedVideoSegmentIdx(0);
-      showToast(`🎬 Video Trim In set to ${nextStart.toFixed(1)}s (kept ${nextStart.toFixed(1)}s–${curEnd.toFixed(1)}s)`);
+      if (srcSec <= targetSeg.start + 0.1 || srcSec >= targetSeg.end - 0.3) {
+        showToast("Move the playhead inside Part #" + (targetIdx + 1) + " to ripple-trim its left side");
+        return;
+      }
+      const nextStart = Number(Math.max(0, Math.min(srcSec, targetSeg.end - 0.3)).toFixed(2));
+      const nextSegs = segs.map((s, i) => (i === targetIdx ? { ...s, start: nextStart } : s));
+      syncTrimFromSegments(nextSegs);
+      setSelectedVideoSegmentIdx(targetIdx);
+      const seamSec = getSegmentTimelineStart(targetIdx);
+      seekAudioTo(seamSec);
+      if (previewVideoRef.current) {
+        previewVideoRef.current.currentTime = nextStart;
+      }
+      showToast(
+        `✂️ Ripple-trimmed left of Part #${targetIdx + 1} → starts at ${nextStart.toFixed(2)}s`
+      );
     } else {
-      const nextEnd = Math.min(maxEnd, Math.max(srcSec, curStart + 0.5));
-      syncTrimFromSegments([{ start: curStart, end: nextEnd }]);
-      setSelectedVideoSegmentIdx(0);
-      showToast(`🎬 Video Trim Out set to ${nextEnd.toFixed(1)}s (kept ${curStart.toFixed(1)}s–${nextEnd.toFixed(1)}s)`);
+      if (srcSec <= targetSeg.start + 0.3 || srcSec >= targetSeg.end - 0.1) {
+        showToast("Move the playhead inside Part #" + (targetIdx + 1) + " to ripple-trim its right side");
+        return;
+      }
+      const nextEnd = Number(Math.min(maxEnd, Math.max(srcSec, targetSeg.start + 0.3)).toFixed(2));
+      const nextSegs = segs.map((s, i) => (i === targetIdx ? { ...s, end: nextEnd } : s));
+      syncTrimFromSegments(nextSegs);
+      setSelectedVideoSegmentIdx(targetIdx);
+      if (previewVideoRef.current) {
+        previewVideoRef.current.currentTime = nextEnd;
+      }
+      showToast(
+        `✂️ Ripple-trimmed right of Part #${targetIdx + 1} → ends at ${nextEnd.toFixed(2)}s`
+      );
     }
   };
 
@@ -3061,37 +3498,85 @@ export default function TikTokLyricsVideoEditor() {
     if (activePreviewTab === "rendered" && renderedVideoRef.current) {
       if (renderedVideoRef.current.paused) {
         audioRef.current?.pause();
+        previewVideoRef.current?.pause();
         renderedVideoRef.current.play().catch(() => { });
       } else {
         renderedVideoRef.current.pause();
       }
       return;
     }
-    if (!audioRef.current) return;
-    if (audioRef.current.paused) {
-      audioRef.current.play().catch(() => { });
-      previewVideoRef.current?.play().catch(() => { });
-    } else {
-      audioRef.current.pause();
+    // Mode A: Song audio + synced preview video
+    if (songPreviewUrl && audioRef.current) {
+      if (audioRef.current.paused) {
+        const startTimeline =
+          currentAudioTime >= totalTimelineDuration - 0.08 ? 0 : currentAudioTime;
+        currentTimeRef.current = startTimeline;
+        setCurrentAudioTime(startTimeline);
+        const speed = Math.max(0.5, clipSpeed || 1.0);
+        const targetSourceSec = mapTimelineSecToVideoSourceSec(startTimeline);
+        audioRef.current.playbackRate = isEffectiveLinkedAv ? speed : 1.0;
+        audioRef.current.currentTime = isEffectiveLinkedAv ? targetSourceSec : startTimeline;
+        if (previewVideoRef.current) {
+          previewVideoRef.current.playbackRate = speed;
+          previewVideoRef.current.currentTime = targetSourceSec;
+          previewVideoRef.current.play().catch(() => { });
+        }
+        audioRef.current.play().catch(() => { });
+      } else {
+        audioRef.current.pause();
+        previewVideoRef.current?.pause();
+      }
+      return;
+    }
+    // Mode B: Video-only playback (no audio track loaded yet)
+    if (visualClips.length > 0 && previewVideoRef.current) {
+      if (!isAudioPlaying) {
+        const startPos =
+          currentAudioTime >= totalTimelineDuration - 0.1 ? 0 : currentAudioTime;
+        setCurrentAudioTime(startPos);
+        previewVideoRef.current.playbackRate = Math.max(0.5, clipSpeed || 1.0);
+        previewVideoRef.current.currentTime = mapTimelineSecToVideoSourceSec(startPos);
+        previewVideoRef.current.play().catch(() => { });
+        setIsAudioPlaying(true);
+      } else {
+        previewVideoRef.current.pause();
+        setIsAudioPlaying(false);
+      }
     }
   };
 
-  const seekAudioTo = (sec: number) => {
+  const seekAudioTo = (sec: number, opts?: { autoPlay?: boolean }) => {
     if (activePreviewTab === "rendered" && renderedVideoRef.current) {
-      const dur = renderedVideoRef.current.duration || fetchedSongDuration || 180;
+      const dur = renderedVideoRef.current.duration || totalTimelineDuration || 180;
       const clampedVid = Math.max(0, Math.min(sec, dur));
       renderedVideoRef.current.currentTime = clampedVid;
       return;
     }
-    const clamped = Math.max(0, Math.min(sec, fetchedSongDuration || 180));
+    const maxDur = Math.max(0.5, totalTimelineDuration || fetchedSongDuration || detectedClipDuration || 30);
+    const clamped = Number(Math.max(0, Math.min(sec, maxDur)).toFixed(2));
+    currentTimeRef.current = clamped;
     setCurrentAudioTime(clamped);
+    const shouldPlay = opts?.autoPlay === true;
+    const srcSec = mapTimelineSecToVideoSourceSec(clamped);
     if (audioRef.current) {
-      audioRef.current.currentTime = clamped;
-      audioRef.current.play().catch(() => { });
+      const targetAudioPos = isEffectiveLinkedAv ? srcSec : clamped;
+      audioRef.current.currentTime = Math.min(
+        targetAudioPos,
+        isFinite(audioRef.current.duration) && audioRef.current.duration > 0
+          ? audioRef.current.duration
+          : targetAudioPos
+      );
+      if (shouldPlay) {
+        audioRef.current.play().catch(() => { });
+      }
     }
-    if (previewVideoRef.current && detectedClipDuration > 0) {
-      previewVideoRef.current.currentTime = mapTimelineSecToVideoSourceSec(clamped);
-      previewVideoRef.current.play().catch(() => { });
+    if (previewVideoRef.current) {
+      previewVideoRef.current.currentTime = srcSec;
+      if (shouldPlay || isAudioPlaying) {
+        previewVideoRef.current.play().catch(() => { });
+      } else {
+        previewVideoRef.current.pause();
+      }
     }
   };
 
@@ -3226,12 +3711,13 @@ export default function TikTokLyricsVideoEditor() {
     }
   };
 
-  // Keyboard shortcuts for undo/redo, editor transport & micro-timing (disabled while typing)
+  // Keyboard shortcuts for undo/redo, pro NLE editing & transport (disabled while typing)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+      const keyLower = e.key.toLowerCase();
+      if ((e.metaKey || e.ctrlKey) && keyLower === "z") {
         e.preventDefault();
         if (e.shiftKey) {
           handleRedo();
@@ -3240,9 +3726,21 @@ export default function TikTokLyricsVideoEditor() {
         }
         return;
       }
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "y") {
+      if ((e.metaKey || e.ctrlKey) && keyLower === "y") {
         e.preventDefault();
         handleRedo();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && keyLower === "b") {
+        e.preventDefault();
+        handleBladeVideoAtTime();
+        return;
+      }
+      if (e.key === "Escape" && isVideoBladeMode) {
+        e.preventDefault();
+        setIsVideoBladeMode(false);
+        setVideoHoverRazor(null);
+        showToast("Select Tool (V)");
         return;
       }
       if (e.code === "Space") {
@@ -3250,21 +3748,44 @@ export default function TikTokLyricsVideoEditor() {
         toggleMasterPlayPause();
       } else if (e.code === "ArrowLeft") {
         e.preventDefault();
-        seekAudioTo((audioRef.current?.currentTime ?? currentAudioTime) - (e.shiftKey ? 0.2 : 2));
+        seekAudioTo(getActivePlayheadSec() - (e.shiftKey ? 0.1 : 1));
       } else if (e.code === "ArrowRight") {
         e.preventDefault();
-        seekAudioTo((audioRef.current?.currentTime ?? currentAudioTime) + (e.shiftKey ? 0.2 : 2));
-      } else if (e.key.toLowerCase() === "s" && selectedCaptionIdx !== null) {
+        seekAudioTo(getActivePlayheadSec() + (e.shiftKey ? 0.1 : 1));
+      } else if (keyLower === "v" && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        setIsVideoBladeMode(false);
+        setVideoHoverRazor(null);
+        showToast("Select Tool (V)");
+      } else if (keyLower === "c" && !e.metaKey && !e.ctrlKey && visualClips.length > 0) {
+        e.preventDefault();
+        setIsVideoBladeMode((prev) => {
+          const next = !prev;
+          if (!next) setVideoHoverRazor(null);
+          showToast(
+            next
+              ? "Razor Tool (C) ON — hover & click anywhere on Video Track to cut"
+              : "Select Tool (V)"
+          );
+          return next;
+        });
+      } else if (keyLower === "q" && !e.metaKey && !e.ctrlKey && visualClips.length > 0) {
+        e.preventDefault();
+        handleTrimVideoAtPlayhead("in");
+      } else if (keyLower === "w" && !e.metaKey && !e.ctrlKey && visualClips.length > 0) {
+        e.preventDefault();
+        handleTrimVideoAtPlayhead("out");
+      } else if (keyLower === "s" && !e.metaKey && !e.ctrlKey && selectedCaptionIdx !== null) {
         e.preventDefault();
         snapLineStartToCurrentAudio(selectedCaptionIdx);
       } else if (
         (e.key === "Delete" || e.key === "Backspace") &&
-        selectedVideoSegmentIdx !== null &&
+        visualClips.length > 0 &&
         effectiveVideoSegments.length > 1
       ) {
         e.preventDefault();
-        handleDeleteVideoSegment(selectedVideoSegmentIdx);
-      } else if (e.key.toLowerCase() === "f") {
+        handleDeleteVideoSegment();
+      } else if (keyLower === "f" && !e.metaKey && !e.ctrlKey) {
         e.preventDefault();
         setIsFullscreenModal((prev) => !prev);
       }
@@ -3364,6 +3885,7 @@ export default function TikTokLyricsVideoEditor() {
       if (videoSegments.length > 0) {
         formData.append("clip_segments_json", JSON.stringify(videoSegments));
       }
+      formData.append("link_audio_to_video_cuts", String(isEffectiveLinkedAv));
       formData.append("loop_mode", loopMode);
       formData.append("video_zoom", String(videoZoom));
       formData.append("video_pos_x_percent", String(videoPosXPercent));
@@ -3428,12 +3950,18 @@ export default function TikTokLyricsVideoEditor() {
         .map((l) => l.trim())
         .filter(Boolean);
 
+  // Source-audio clock used for lyric matching & karaoke word timing:
+  // When Linked A/V is ON, edited timeline time maps to exact source audio timestamp!
+  const activeLyricClockSec = isEffectiveLinkedAv
+    ? mapTimelineSecToVideoSourceSec(currentAudioTime)
+    : currentAudioTime;
+
   const activeSyncedLine: LyricLine | null =
-    editableTimeline.length > 0 && (isAudioPlaying || currentAudioTime > 0)
+    editableTimeline.length > 0 && (isAudioPlaying || currentAudioTime > 0 || isEffectiveLinkedAv)
       ? editableTimeline.find(
         (l) =>
-          currentAudioTime >= l.start + lyricsOffsetSec &&
-          currentAudioTime <= l.end + lyricsOffsetSec
+          activeLyricClockSec >= l.start + lyricsOffsetSec &&
+          activeLyricClockSec <= l.end + lyricsOffsetSec
       ) || null
       : null;
 
@@ -3464,34 +3992,332 @@ export default function TikTokLyricsVideoEditor() {
   };
 
   const activeSongDur = fetchedSongDuration || job?.song_duration || 0;
-  const totalTimelineDuration =
-    activeSongDur > 0
-      ? activeSongDur
-      : Math.max(
-          editableTimeline.length > 0 ? editableTimeline[editableTimeline.length - 1].end + 2 : 0,
-          detectedClipDuration || 0,
-          30
-        );
 
-  // Smooth direct drag-move & edge-resize for caption blocks on Track 1 + ruler scrubbing
+  // Auto-link Audio & Video when a single video clip and song share the same duration
+  // (e.g. downloaded from a YouTube/TikTok link with sound — including restored sessions!)
   useEffect(() => {
-    if (!dragCaptionState && !isScrubbingRuler) return;
+    if (hasUserToggledAudioLinkRef.current) return;
+    if (
+      visualClips.length === 1 &&
+      detectedClipDuration > 2 &&
+      activeSongDur > 2 &&
+      Math.abs(detectedClipDuration - activeSongDur) <= 2.5
+    ) {
+      setIsAudioLinkedToVideo(true);
+    }
+  }, [visualClips.length, detectedClipDuration, activeSongDur]);
+
+  const totalTimelineDuration = isEffectiveLinkedAv
+    ? dragVideoTrimState
+      ? Math.max(keptVideoTimelineLen, dragVideoTrimState.origTotalDur)
+      : keptVideoTimelineLen
+    : activeSongDur > 0
+      ? activeSongDur
+      : editableTimeline.length > 0
+        ? Math.max(
+            editableTimeline[editableTimeline.length - 1].end + 2,
+            detectedClipDuration || 0,
+            10
+          )
+        : detectedClipDuration > 0
+          ? Math.max(2, keptVideoTimelineLen)
+          : 30;
+
+  // Clamp playhead if timeline shrinks after a video cut/delete
+  useEffect(() => {
+    if (currentAudioTime > totalTimelineDuration + 0.05) {
+      const clamped = Number(Math.max(0, totalTimelineDuration).toFixed(2));
+      currentTimeRef.current = clamped;
+      setCurrentAudioTime(clamped);
+    }
+  }, [totalTimelineDuration]);
+
+  // Keep preview video & linked audio playbackRate synced & paused when editor is paused
+  useEffect(() => {
+    const spd = Math.max(0.5, clipSpeed || 1.0);
+    const vid = previewVideoRef.current;
+    if (vid) {
+      vid.playbackRate = spd;
+      if (!isAudioPlaying && !vid.paused) {
+        vid.pause();
+      }
+    }
+    const aud = audioRef.current;
+    if (aud) {
+      aud.playbackRate = isEffectiveLinkedAv ? spd : 1.0;
+    }
+  }, [clipSpeed, previewClipUrl, isAudioPlaying, isEffectiveLinkedAv]);
+
+  // Smooth 60fps master playback clock & frame-accurate cut-segment skipping
+  // Works for: (1) Linked A/V cuts (stops at cut end & skips deleted parts in BOTH video + audio),
+  // (2) Unlinked B-roll loop over separate song, and (3) Video-only editing (no song loaded).
+  const playbackSegmentsRef = useRef(effectiveVideoSegments);
+  playbackSegmentsRef.current = effectiveVideoSegments;
+  const playbackSpeedRef = useRef(clipSpeed);
+  playbackSpeedRef.current = clipSpeed;
+  const playbackTotalDurRef = useRef(totalTimelineDuration);
+  playbackTotalDurRef.current = totalTimelineDuration;
+  const playbackLinkedAvRef = useRef(isEffectiveLinkedAv);
+  playbackLinkedAvRef.current = isEffectiveLinkedAv;
+  const currentTimeRef = useRef(currentAudioTime);
+  currentTimeRef.current = currentAudioTime;
+
+  useEffect(() => {
+    if (!isAudioPlaying) return;
+    let rafId = 0;
+    let lastUiCommitMs = 0;
+    let lastVidSyncMs = 0;
+    let lastJumpMs = 0;
+
+    // Resolve which segment a given source timestamp belongs to (for hardware-clock tracking)
+    const findSegForSource = (
+      srcT: number,
+      segs: { start: number; end: number }[],
+      spd: number
+    ): { segIdx: number; editedT: number; totalKept: number } => {
+      let accum = 0;
+      const totalKept = Math.max(
+        0.2,
+        segs.reduce((a, s) => a + Math.max(0.2, (s.end - s.start) / spd), 0)
+      );
+      for (let i = 0; i < segs.length; i++) {
+        const s = segs[i];
+        const segDur = Math.max(0.2, (s.end - s.start) / spd);
+        if (srcT >= s.start - 0.12 && srcT <= s.end + 0.12) {
+          const clampedSrc = Math.max(s.start, Math.min(s.end, srcT));
+          return {
+            segIdx: i,
+            editedT: accum + (clampedSrc - s.start) / spd,
+            totalKept,
+          };
+        }
+        accum += segDur;
+      }
+      // If source time is past a segment end, find the segment we just passed
+      accum = 0;
+      for (let i = 0; i < segs.length; i++) {
+        const s = segs[i];
+        const segDur = Math.max(0.2, (s.end - s.start) / spd);
+        if (srcT < s.start) {
+          return { segIdx: i, editedT: accum, totalKept };
+        }
+        accum += segDur;
+      }
+      return { segIdx: segs.length - 1, editedT: totalKept, totalKept };
+    };
+
+    const mapTimelineToSourceLoop = (
+      t: number,
+      segs: { start: number; end: number }[],
+      spd: number
+    ): number => {
+      if (!segs.length) return 0;
+      const totalKept = Math.max(
+        0.2,
+        segs.reduce((a, s) => a + Math.max(0.2, (s.end - s.start) / spd), 0)
+      );
+      const offset = ((t % totalKept) + totalKept) % totalKept;
+      let accum = 0;
+      for (let i = 0; i < segs.length; i++) {
+        const segDur = Math.max(0.2, (segs[i].end - segs[i].start) / spd);
+        if (offset <= accum + segDur + 0.005 || i === segs.length - 1) {
+          const localOff = Math.max(0, Math.min(segDur, offset - accum));
+          return Math.max(segs[i].start, Math.min(segs[i].end, segs[i].start + localOff * spd));
+        }
+        accum += segDur;
+      }
+      return segs[0].start;
+    };
+
+    const updatePlayheadDom = (editedT: number, totalDur: number) => {
+      if (playheadLineRef.current && totalDur > 0) {
+        const pct = Math.max(0, Math.min(100, (editedT / totalDur) * 100));
+        playheadLineRef.current.style.left = `${pct}%`;
+      }
+    };
+
+    const tick = (now: number) => {
+      const audioEl = audioRef.current;
+      const vidEl = previewVideoRef.current;
+      const isLinked = playbackLinkedAvRef.current;
+      const segs = playbackSegmentsRef.current;
+      const spd = Math.max(0.5, playbackSpeedRef.current || 1.0);
+      const totalDur = Math.max(0.5, playbackTotalDurRef.current);
+
+      if (isLinked && songPreviewUrl && audioEl && segs.length > 0) {
+        // Drive directly from hardware audio clock — NEVER fight decoder with synthetic dt!
+        const srcT = audioEl.currentTime;
+        const { segIdx, editedT, totalKept } = findSegForSource(srcT, segs, spd);
+        const activeSeg = segs[segIdx];
+
+        if (activeSeg && srcT >= activeSeg.end - 0.04 && now - lastJumpMs > 180) {
+          lastJumpMs = now;
+          if (segIdx + 1 < segs.length) {
+            // Seamlessly jump BOTH audio and video to next kept segment
+            const nextStart = segs[segIdx + 1].start;
+            audioEl.currentTime = nextStart;
+            if (vidEl && vidEl.readyState >= 1) {
+              vidEl.currentTime = nextStart;
+              lastVidSyncMs = now;
+            }
+          } else {
+            // Reached cut end (e.g. 0:58) — stop cleanly!
+            const endPos = Number(totalKept.toFixed(2));
+            currentTimeRef.current = endPos;
+            updatePlayheadDom(endPos, totalDur);
+            setCurrentAudioTime(endPos);
+            audioEl.pause();
+            vidEl?.pause();
+            setIsAudioPlaying(false);
+            return;
+          }
+        } else if (activeSeg && srcT < activeSeg.start - 0.12 && now - lastJumpMs > 180) {
+          lastJumpMs = now;
+          audioEl.currentTime = activeSeg.start;
+          if (vidEl && vidEl.readyState >= 1) {
+            vidEl.currentTime = activeSeg.start;
+            lastVidSyncMs = now;
+          }
+        } else {
+          currentTimeRef.current = editedT;
+          updatePlayheadDom(editedT, totalDur);
+
+          // Only resync video if genuinely drifted (>0.45s), not already seeking, and cooled down
+          if (
+            vidEl &&
+            vidEl.readyState >= 2 &&
+            !vidEl.seeking &&
+            now - lastVidSyncMs > 700 &&
+            Math.abs(vidEl.currentTime - srcT) > 0.45
+          ) {
+            vidEl.currentTime = srcT;
+            lastVidSyncMs = now;
+          }
+
+          if (now - lastUiCommitMs >= 85) {
+            lastUiCommitMs = now;
+            setCurrentAudioTime(Number(editedT.toFixed(2)));
+          }
+        }
+      } else if (songPreviewUrl && audioEl && !audioEl.paused) {
+        const t = audioEl.currentTime;
+        currentTimeRef.current = t;
+        updatePlayheadDom(t, totalDur);
+        if (
+          vidEl &&
+          vidEl.readyState >= 2 &&
+          !vidEl.seeking &&
+          segs.length > 0 &&
+          now - lastVidSyncMs > 700
+        ) {
+          const expectedSrc = mapTimelineToSourceLoop(t, segs, spd);
+          if (Math.abs(vidEl.currentTime - expectedSrc) > 0.45) {
+            vidEl.currentTime = expectedSrc;
+            lastVidSyncMs = now;
+          }
+        }
+        if (now - lastUiCommitMs >= 85) {
+          lastUiCommitMs = now;
+          setCurrentAudioTime(Number(t.toFixed(2)));
+        }
+      } else if (!songPreviewUrl && vidEl && segs.length > 0) {
+        // Video-only mode: drive directly from hardware video clock!
+        const srcT = vidEl.currentTime;
+        const { segIdx, editedT, totalKept } = findSegForSource(srcT, segs, spd);
+        const activeSeg = segs[segIdx];
+
+        if (activeSeg && srcT >= activeSeg.end - 0.04 && now - lastJumpMs > 180) {
+          lastJumpMs = now;
+          if (segIdx + 1 < segs.length) {
+            vidEl.currentTime = segs[segIdx + 1].start;
+          } else {
+            const endPos = Number(totalKept.toFixed(2));
+            currentTimeRef.current = endPos;
+            updatePlayheadDom(endPos, totalDur);
+            setCurrentAudioTime(endPos);
+            vidEl.pause();
+            setIsAudioPlaying(false);
+            return;
+          }
+        } else {
+          currentTimeRef.current = editedT;
+          updatePlayheadDom(editedT, totalDur);
+          if (now - lastUiCommitMs >= 85) {
+            lastUiCommitMs = now;
+            setCurrentAudioTime(Number(editedT.toFixed(2)));
+          }
+        }
+      }
+
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [isAudioPlaying, songPreviewUrl]);
+
+  // Smooth direct drag-move & edge-resize for caption blocks, video segment edge trim & ruler scrubbing
+  useEffect(() => {
+    if (!dragCaptionState && !dragVideoTrimState && !isScrubbingRuler) return;
 
     const onPointerMove = (e: PointerEvent) => {
-      const trackEl = captionsTrackRef.current;
+      const trackEl =
+        dragVideoTrimState ? videoTrackRef.current || captionsTrackRef.current : captionsTrackRef.current;
       if (!trackEl) return;
       const rect = trackEl.getBoundingClientRect();
       if (rect.width <= 0) return;
 
       if (isScrubbingRuler) {
         const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-        const clamped = Math.max(0, Math.min(ratio * totalTimelineDuration, totalTimelineDuration));
+        const clamped = Number(
+          Math.max(0, Math.min(ratio * totalTimelineDuration, totalTimelineDuration)).toFixed(2)
+        );
+        currentTimeRef.current = clamped;
         setCurrentAudioTime(clamped);
+        const srcSec = mapTimelineSecToVideoSourceSec(clamped);
         if (audioRef.current) {
-          audioRef.current.currentTime = clamped;
+          audioRef.current.currentTime = isEffectiveLinkedAv ? srcSec : clamped;
         }
-        if (previewVideoRef.current && detectedClipDuration > 0) {
-          previewVideoRef.current.currentTime = mapTimelineSecToVideoSourceSec(clamped);
+        if (previewVideoRef.current && !previewVideoRef.current.seeking) {
+          previewVideoRef.current.currentTime = srcSec;
+        }
+        return;
+      }
+
+      if (dragVideoTrimState) {
+        const dx = e.clientX - dragVideoTrimState.startX;
+        if (!dragVideoTrimState.moved && Math.abs(dx) < 2) return;
+        if (!dragVideoTrimState.moved) {
+          setDragVideoTrimState((prev) => (prev ? { ...prev, moved: true } : prev));
+        }
+        const speed = Math.max(0.5, clipSpeed || 1.0);
+        const deltaTimelineSec = (dx / rect.width) * totalTimelineDuration;
+        const deltaSourceSec = deltaTimelineSec * speed;
+        const { segIdx, edge, origStart, origEnd } = dragVideoTrimState;
+        const maxDur = Math.max(1.0, detectedClipDuration || baseRawClipDur);
+        const segs = [...playbackSegmentsRef.current];
+        if (!segs[segIdx]) return;
+
+        if (edge === "left") {
+          const nextStart = Number(
+            Math.max(0, Math.min(origEnd - 0.3, origStart + deltaSourceSec)).toFixed(2)
+          );
+          const nextSegs = segs.map((s, i) => (i === segIdx ? { ...s, start: nextStart } : s));
+          syncTrimFromSegments(nextSegs);
+          if (previewVideoRef.current && !previewVideoRef.current.seeking) {
+            previewVideoRef.current.currentTime = nextStart;
+          }
+        } else {
+          const nextEnd = Number(
+            Math.min(maxDur, Math.max(origStart + 0.3, origEnd + deltaSourceSec)).toFixed(2)
+          );
+          const nextSegs = segs.map((s, i) => (i === segIdx ? { ...s, end: nextEnd } : s));
+          syncTrimFromSegments(nextSegs);
+          if (previewVideoRef.current && !previewVideoRef.current.seeking) {
+            previewVideoRef.current.currentTime = nextEnd;
+          }
         }
         return;
       }
@@ -3563,6 +4389,7 @@ export default function TikTokLyricsVideoEditor() {
         });
       }
       setDragCaptionState(null);
+      setDragVideoTrimState(null);
       setIsScrubbingRuler(false);
     };
 
@@ -3574,7 +4401,15 @@ export default function TikTokLyricsVideoEditor() {
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerUp);
     };
-  }, [dragCaptionState, isScrubbingRuler, totalTimelineDuration, detectedClipDuration]);
+  }, [
+    dragCaptionState,
+    dragVideoTrimState,
+    isScrubbingRuler,
+    totalTimelineDuration,
+    detectedClipDuration,
+    clipSpeed,
+    baseRawClipDur,
+  ]);
 
   // Cursor drag on the Live 9:16 Preview Card to adjust video X/Y framing alignment
   useEffect(() => {
@@ -3614,18 +4449,10 @@ export default function TikTokLyricsVideoEditor() {
     };
   }, [isDraggingVideoAlign, mirrorFlip]);
 
-  const effectiveClipLen = Math.max(
-    1.0,
-    Number(
-      effectiveVideoSegments
-        .reduce(
-          (acc, s) => acc + Math.max(0.2, (s.end - s.start) / Math.max(0.5, clipSpeed || 1.0)),
-          0
-        )
-        .toFixed(2)
-    )
-  );
-  const loopCountOnTimeline = Math.ceil(totalTimelineDuration / effectiveClipLen);
+  const effectiveClipLen = keptVideoTimelineLen;
+  const loopCountOnTimeline = isEffectiveLinkedAv
+    ? 1
+    : Math.ceil(totalTimelineDuration / effectiveClipLen);
 
   // Exact timeline timestamps for periodic blur-pulse, fade-in/out & active effects
   const blurPulseWindows: { start: number; end: number }[] = [];
@@ -3876,23 +4703,41 @@ export default function TikTokLyricsVideoEditor() {
       ? rawUrl
       : `${API_BASE}${rawUrl}`;
 
-  const dynamicFontFaceCss = installedFonts
-    .filter((f) => Boolean(f.regular_url || f.bold_url || f.url))
-    .flatMap((f) => {
-      const regUrl = f.regular_url || "";
-      const boldUrl = f.bold_url || "";
-      const mkRule = (rawUrl: string, weightSpec: string) => {
-        const fullUrl = toAbsoluteFontUrl(rawUrl);
-        const fmt = fullUrl.toLowerCase().endsWith(".otf") ? "opentype" : "truetype";
-        return `@font-face { font-family: "${f.family}"; src: url("${fullUrl}") format("${fmt}"); font-weight: ${weightSpec}; font-style: normal; font-display: swap; }`;
-      };
-      if (regUrl && boldUrl && regUrl !== boldUrl) {
-        return [mkRule(regUrl, "400"), mkRule(boldUrl, "700")];
-      }
-      const singleUrl = regUrl || boldUrl || f.url!;
-      return [mkRule(singleUrl, "100 900")];
-    })
-    .join("\n");
+  const dynamicFontFaceCss = useMemo(
+    () =>
+      installedFonts
+        .filter((f) => Boolean(f.regular_url || f.bold_url || f.url))
+        .flatMap((f) => {
+          const regUrl = f.regular_url || "";
+          const boldUrl = f.bold_url || "";
+          const mkRule = (rawUrl: string, weightSpec: string) => {
+            const fullUrl = toAbsoluteFontUrl(rawUrl);
+            const fmt = fullUrl.toLowerCase().endsWith(".otf") ? "opentype" : "truetype";
+            return `@font-face { font-family: "${f.family}"; src: url("${fullUrl}") format("${fmt}"); font-weight: ${weightSpec}; font-style: normal; font-display: swap; }`;
+          };
+          if (regUrl && boldUrl && regUrl !== boldUrl) {
+            return [mkRule(regUrl, "400"), mkRule(boldUrl, "700")];
+          }
+          const singleUrl = regUrl || boldUrl || f.url!;
+          return [mkRule(singleUrl, "100 900")];
+        })
+        .join("\n"),
+    [installedFonts]
+  );
+
+  // Inject @font-face rules ONCE into document.head (never re-parse CSS on playback renders!)
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    let styleEl = document.getElementById("tk-studio-dynamic-fonts") as HTMLStyleElement | null;
+    if (!styleEl) {
+      styleEl = document.createElement("style");
+      styleEl.id = "tk-studio-dynamic-fonts";
+      document.head.appendChild(styleEl);
+    }
+    if (styleEl.textContent !== dynamicFontFaceCss) {
+      styleEl.textContent = dynamicFontFaceCss;
+    }
+  }, [dynamicFontFaceCss]);
 
   const baseCaptionColorHex =
     stylePreset === "tiktok_yellow" && primaryColorHex.toUpperCase() === "#FFFFFF"
@@ -3959,22 +4804,28 @@ export default function TikTokLyricsVideoEditor() {
   );
   const showLiveHardOutline = isCapCutPopPreset || outlineWidth > 2.2;
   const scaledShadowPx = Math.max(
-    1,
-    Number((shadowDepth * liveCanvasScale).toFixed(1))
+    0.5,
+    Number((shadowDepth * 0.9 * liveCanvasScale).toFixed(1))
   );
   const scaledShadowBlurPx = Math.max(
-    1.5,
-    Number((shadowDepth * 1.4 * liveCanvasScale).toFixed(1))
+    2.5,
+    Number(((2.5 + shadowDepth * 2.2) * liveCanvasScale * 1.4).toFixed(1))
   );
+  const softShadowOpacity = Math.min(0.85, Math.max(0.35, 0.38 + shadowDepth * 0.14)).toFixed(2);
   const baseCaptionShadow = showLiveHardOutline
     ? `0 ${scaledShadowPx}px ${scaledShadowBlurPx}px rgba(0,0,0,0.95), -1px -1px 0 rgba(0,0,0,0.85), 1px -1px 0 rgba(0,0,0,0.85), -1px 1px 0 rgba(0,0,0,0.85), 1px 1px 0 rgba(0,0,0,0.85)`
-    : `0 ${scaledShadowPx}px ${scaledShadowBlurPx}px rgba(0,0,0,0.88)`;
+    : shadowDepth > 0.1
+      ? `0 ${scaledShadowPx}px ${scaledShadowBlurPx}px rgba(0,0,0,${softShadowOpacity}), 0 0 ${Math.max(4, Number((scaledShadowBlurPx * 1.7).toFixed(1)))}px rgba(0,0,0,0.45)`
+      : "none";
   const fontGlowBoost = Math.max(0, Math.min(1.0, fontBrightness - 1.0));
   const liveCaptionGlowShadow =
     fontGlowBoost > 0.02
-      ? `0 0 ${Math.max(2, Number(((3 + fontGlowBoost * 9) * liveCanvasScale * 2.2).toFixed(1)))}px ${effectiveLiveCaptionColor}, 0 0 ${Math.max(4, Number(((6 + fontGlowBoost * 16) * liveCanvasScale * 2.2).toFixed(1)))}px rgba(255,255,255,${(0.25 + fontGlowBoost * 0.55).toFixed(2)}), `
+      ? `0 0 ${Math.max(2, Number(((3.2 + fontGlowBoost * 8) * liveCanvasScale * 2.0).toFixed(1)))}px rgba(255,255,255,${(0.18 + fontGlowBoost * 0.42).toFixed(2)}), 0 0 ${Math.max(4, Number(((6 + fontGlowBoost * 14) * liveCanvasScale * 2.0).toFixed(1)))}px ${effectiveLiveCaptionColor}, `
       : "";
-  const liveCaptionTextShadow = `${liveCaptionGlowShadow}${baseCaptionShadow}`;
+  const liveCaptionTextShadow =
+    baseCaptionShadow === "none"
+      ? liveCaptionGlowShadow.replace(/,\s*$/, "") || "none"
+      : `${liveCaptionGlowShadow}${baseCaptionShadow}`;
   const liveCaptionPaddingInline =
     frameLayout === "fullscreen_vertical"
       ? Math.max(12, Math.round(110 * liveCanvasScale))
@@ -4014,15 +4865,17 @@ export default function TikTokLyricsVideoEditor() {
 
   return (
     <div className="flex min-h-screen lg:h-screen flex-col bg-zinc-950 text-zinc-100 lg:overflow-hidden">
-      {/* Dynamic @font-face declarations for all installed .TTF / .OTF Sinhala fonts */}
-      <style dangerouslySetInnerHTML={{ __html: dynamicFontFaceCss }} />
-
       {/* Hidden Master Audio Element for Synchronized Preview & Timeline Playback */}
       {songPreviewUrl && (
         <audio
           ref={audioRef}
           src={songPreviewUrl}
-          onTimeUpdate={(e) => setCurrentAudioTime(e.currentTarget.currentTime)}
+          onTimeUpdate={(e) => {
+            if (!isEffectiveLinkedAv) {
+              currentTimeRef.current = e.currentTarget.currentTime;
+              setCurrentAudioTime(e.currentTarget.currentTime);
+            }
+          }}
           onPlay={() => setIsAudioPlaying(true)}
           onPause={() => setIsAudioPlaying(false)}
           onEnded={() => {
@@ -4046,14 +4899,18 @@ export default function TikTokLyricsVideoEditor() {
       {/* TOP STUDIO HEADER BAR */}
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-zinc-800/90 bg-gradient-to-b from-zinc-900/95 to-zinc-950/95 px-4 py-2 shadow-[0_4px_20px_rgba(0,0,0,0.45)] backdrop-blur-md">
         <div className="flex items-center gap-3">
-          <div className="relative flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-amber-300 via-amber-400 to-orange-500 font-black text-black shadow-lg shadow-amber-500/25 ring-1 ring-amber-200/40">
+          <Link
+            href="/photo-editor"
+            title="Click logo to open Photo Editor Studio (Torn-Paper AI Collage)"
+            className="group relative flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-amber-300 via-amber-400 to-orange-500 font-black text-black shadow-lg shadow-amber-500/25 ring-1 ring-amber-200/40 transition hover:scale-105 hover:ring-amber-300"
+          >
             TK
             <span
               title={engineHealth.ready ? "Backend Render Engine Online" : "Backend Render Engine Offline"}
               className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-zinc-950 ${engineHealth.ready ? "bg-emerald-400" : "bg-rose-500"
                 }`}
             />
-          </div>
+          </Link>
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-sm font-extrabold tracking-tight text-white sm:text-base">
@@ -4066,6 +4923,22 @@ export default function TikTokLyricsVideoEditor() {
                 />
                 {engineHealth.ready ? "Engine Ready • BT.709" : "Backend Offline"}
               </span>
+              {engineHealth.ready && (
+                <span
+                  title={`Video Encoder: ${engineHealth.videoEncoder} | AI Device: ${engineHealth.aiDevice.toUpperCase()}${engineHealth.gpuName ? ` | GPU: ${engineHealth.gpuName}` : ""}`}
+                  className={`hidden items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold sm:inline-flex ${
+                    engineHealth.gpuActive
+                      ? "border-violet-400/40 bg-violet-500/15 text-violet-200"
+                      : "border-zinc-700/80 bg-zinc-900/80 text-zinc-400"
+                  }`}
+                >
+                  {engineHealth.gpuActive
+                    ? `⚡ GPU: ${(engineHealth.gpuName || engineHealth.videoEncoder)
+                        .replace(/^NVIDIA\s+GeForce\s+/i, "")
+                        .replace(/\s+Laptop\s+GPU$/i, "")}`
+                    : "CPU Mode"}
+                </span>
+              )}
               {songName.trim() && (
                 <span className="hidden max-w-[240px] truncate rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-300 md:inline-block">
                   {songName}{artistName.trim() ? ` — ${artistName}` : ""}
@@ -4296,7 +5169,9 @@ export default function TikTokLyricsVideoEditor() {
                   <span className="font-bold text-sky-300">
                     🌐 Fetch Video from Link (TikTok / YouTube)
                   </span>
-                  <span className="text-[10px] text-zinc-500">Auto-download &amp; load</span>
+                  <span className="text-[10px] text-zinc-500">
+                    {visualFetchIncludeAudio ? "Video + Sound + Auto-Lyrics" : "Video clip only"}
+                  </span>
                 </div>
                 <div className="flex gap-1.5">
                   <input
@@ -4318,7 +5193,13 @@ export default function TikTokLyricsVideoEditor() {
                     onClick={handleFetchVisualClip}
                     className="shrink-0 rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-extrabold text-black transition hover:bg-sky-400 disabled:opacity-40"
                   >
-                    {isFetchingVisualClip ? "Fetching..." : "Fetch Video"}
+                    {isFetchingVisualClip
+                      ? visualFetchIncludeAudio
+                        ? "Analyzing..."
+                        : "Fetching..."
+                      : visualFetchIncludeAudio
+                        ? "Fetch + Lyrics"
+                        : "Fetch Video"}
                   </button>
                   {isFetchingVisualClip && (
                     <button
@@ -4330,6 +5211,18 @@ export default function TikTokLyricsVideoEditor() {
                     </button>
                   )}
                 </div>
+                <label className="flex cursor-pointer items-center gap-2 pt-0.5 text-[11px] text-zinc-300 select-none">
+                  <input
+                    type="checkbox"
+                    checked={visualFetchIncludeAudio}
+                    onChange={(e) => setVisualFetchIncludeAudio(e.target.checked)}
+                    disabled={isFetchingVisualClip}
+                    className="h-3.5 w-3.5 rounded border-zinc-700 bg-zinc-900 accent-sky-400"
+                  />
+                  <span>
+                    🎵 Fetch sound, analyze song &amp; auto-add synced lyrics
+                  </span>
+                </label>
                 {visualFetchUrl.trim().length > 0 && (
                   <div className="flex items-center gap-2 pt-0.5">
                     <label className="shrink-0 text-[10px] font-semibold text-zinc-400">
@@ -4505,31 +5398,50 @@ export default function TikTokLyricsVideoEditor() {
                     })}
                   </div>
 
-                  {/* Interactive Main Video Blade & Delete Segments Inspector */}
+                  {/* Interactive Main Video Cut & Parts Inspector */}
                   <div className="rounded-xl border border-sky-500/30 bg-zinc-950/90 p-2.5 space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-sky-300">
                         <Scissors className="h-3.5 w-3.5" />
-                        Main Video Blade &amp; Cut ({effectiveVideoSegments.length} part
+                        Video Cuts ({effectiveVideoSegments.length} part
                         {effectiveVideoSegments.length > 1 ? "s" : ""})
                       </span>
                       <div className="flex items-center gap-1">
                         <button
                           type="button"
                           onClick={() => handleBladeVideoAtTime()}
+                          title="Split video at current playhead (Ctrl+B)"
                           className="inline-flex items-center gap-1 rounded-lg bg-sky-500/20 border border-sky-400/40 px-2 py-0.5 text-[10px] font-bold text-sky-200 hover:bg-sky-500/30"
                         >
                           <Scissors className="h-2.5 w-2.5" />
-                          Blade Split
+                          Split Here
                         </button>
-                        {(videoSegments.length > 1 || clipTrimStart > 0 || clipTrimEnd > 0) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsVideoBladeMode((prev) => {
+                              const next = !prev;
+                              if (!next) setVideoHoverRazor(null);
+                              return next;
+                            });
+                          }}
+                          title="Toggle Razor cursor on timeline (C)"
+                          className={`rounded-lg px-2 py-0.5 text-[10px] font-bold transition ${isVideoBladeMode
+                            ? "bg-amber-400 text-black"
+                            : "border border-zinc-700 bg-zinc-900 text-zinc-300 hover:text-white"
+                            }`}
+                        >
+                          {isVideoBladeMode ? "Razor ON" : "Razor (C)"}
+                        </button>
+                        {(videoSegments.length > 0 || clipTrimStart > 0 || clipTrimEnd > 0) && (
                           <button
                             type="button"
                             onClick={handleRestoreFullVideo}
+                            title="Reset all cuts and restore full video"
                             className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] font-semibold text-zinc-300 hover:text-white"
                           >
                             <RotateCcw className="h-2.5 w-2.5" />
-                            Full
+                            Reset
                           </button>
                         )}
                       </div>
@@ -4542,6 +5454,7 @@ export default function TikTokLyricsVideoEditor() {
                             key={`${seg.start}-${seg.end}-${sIdx}`}
                             onClick={() => {
                               setSelectedVideoSegmentIdx(sIdx);
+                              seekAudioTo(getSegmentTimelineStart(sIdx));
                               if (previewVideoRef.current) {
                                 previewVideoRef.current.currentTime = seg.start;
                               }
@@ -4552,9 +5465,9 @@ export default function TikTokLyricsVideoEditor() {
                               }`}
                           >
                             <span>
-                              🎬 Part #{sIdx + 1}:{" "}
+                              Part #{sIdx + 1}:{" "}
                               <span className="font-mono text-sky-300">
-                                {seg.start.toFixed(1)}s → {seg.end.toFixed(1)}s
+                                {seg.start.toFixed(2)}s → {seg.end.toFixed(2)}s
                               </span>{" "}
                               <span className="text-[10px] text-zinc-400">
                                 ({(seg.end - seg.start).toFixed(1)}s)
@@ -4569,13 +5482,13 @@ export default function TikTokLyricsVideoEditor() {
                               }}
                               title={
                                 effectiveVideoSegments.length > 1
-                                  ? "Delete this cut video part"
-                                  : "Split the video first using Blade Split to delete a part"
+                                  ? "Delete this cut video part (Del)"
+                                  : "Split the video first using Razor (C) or Split (Ctrl+B) to delete a part"
                               }
                               className="inline-flex items-center gap-1 rounded border border-red-500/40 bg-red-500/15 px-2 py-0.5 text-[10px] font-bold text-red-300 hover:bg-red-500/30 disabled:opacity-35 disabled:cursor-not-allowed"
                             >
                               <Trash2 className="h-2.5 w-2.5" />
-                              Delete Part
+                              Delete
                             </button>
                           </div>
                         );
@@ -5538,6 +6451,72 @@ export default function TikTokLyricsVideoEditor() {
                 </p>
               </div>
 
+              {/* 🎬 LYRIC DISPLAY STYLE QUICK SELECTOR (WORD-BY-WORD VS FULL LINE) */}
+              {(() => {
+                const resolvedDisplayStyle: Exclude<LyricTransition, "auto"> =
+                  lyricTransition === "auto"
+                    ? stylePreset === "rw_aesthetic_sinhala"
+                      ? "word_fade"
+                      : stylePreset === "soft_line_fade"
+                        ? "soft_fade"
+                        : "pop_scale"
+                    : lyricTransition;
+                return (
+                  <div className="rounded-xl border border-amber-400/30 bg-zinc-950 p-3 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <span className="text-[11px] font-extrabold text-amber-300">
+                          🎬 Lyric Display Style
+                        </span>
+                      </div>
+                      <span className="rounded-full border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-[9px] font-bold text-amber-200">
+                        {resolvedDisplayStyle.startsWith("word_") ? "Word-by-Word" : "Full Line"}
+                      </span>
+                    </div>
+                    {LYRIC_DISPLAY_STYLE_GROUPS.map((group) => (
+                      <div key={group.id} className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[10px]">
+                          <span className="font-bold text-zinc-200">{group.heading}</span>
+                          <span className="text-zinc-500">{group.sublabel}</span>
+                        </div>
+                        <div
+                          className={`grid gap-1.5 ${
+                            group.options.length === 3 ? "grid-cols-3" : "grid-cols-2"
+                          }`}
+                        >
+                          {group.options.map((opt) => {
+                            const isActive = resolvedDisplayStyle === opt.value;
+                            return (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                onClick={() => {
+                                  setLyricTransition(opt.value);
+                                  showToast(`🎬 Lyric Display: ${opt.label} (${opt.desc})`);
+                                }}
+                                className={`rounded-lg border px-2 py-1.5 text-left transition ${
+                                  isActive
+                                    ? "border-amber-400 bg-amber-400/15 text-amber-200 shadow-sm shadow-amber-400/10"
+                                    : "border-zinc-800 bg-zinc-900/90 text-zinc-300 hover:border-zinc-700 hover:text-white"
+                                }`}
+                              >
+                                <div className="flex items-center gap-1 text-[11px] font-bold leading-tight">
+                                  <span>{opt.icon}</span>
+                                  <span className="truncate">{opt.label}</span>
+                                </div>
+                                <div className="mt-0.5 truncate text-[9px] text-zinc-400">
+                                  {opt.desc}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
+
               {/* 🌐 SINHALA LYRICS FINDER BY SONG TITLE / URL (LYRIHUB.LK + LYRICS-LK.COM + SMULE SLUG) */}
               <div className="rounded-xl border border-emerald-500/30 bg-zinc-950 p-3 space-y-2">
                 <div className="flex items-center justify-between">
@@ -5869,14 +6848,41 @@ export default function TikTokLyricsVideoEditor() {
                       </span>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setFontPreviewAnimKey((prev) => prev + 1)}
-                    className="shrink-0 rounded-lg border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-[10px] font-bold text-amber-300 hover:bg-amber-400/20"
-                  >
-                    ↻ Replay Fade
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {activeFontEntry?.recommended_style && (
+                      <button
+                        type="button"
+                        onClick={() => applyFontStudioProfile(activeFontEntry, true)}
+                        title="Apply optimal studio size, stroke, glow & soft shadow for this font"
+                        className="rounded-lg border border-sky-400/40 bg-sky-400/15 px-2 py-0.5 text-[10px] font-bold text-sky-200 hover:bg-sky-400/25"
+                      >
+                        ✨ {activeFontEntry.recommended_style.profile_tag || "Studio HD"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setFontPreviewAnimKey((prev) => prev + 1)}
+                      className="shrink-0 rounded-lg border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-[10px] font-bold text-amber-300 hover:bg-amber-400/20"
+                    >
+                      ↻ Replay
+                    </button>
+                  </div>
                 </div>
+
+                <label className="flex cursor-pointer items-center justify-between border-b border-zinc-800/80 bg-zinc-900/50 px-3 py-1.5 text-[10px] text-zinc-300 select-none">
+                  <span className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={autoOptimizeFontStyle}
+                      onChange={(e) => setAutoOptimizeFontStyle(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded border-zinc-700 bg-zinc-900 accent-sky-400"
+                    />
+                    <span>Auto-apply studio quality profile when switching fonts</span>
+                  </span>
+                  <span className="font-mono text-[9px] text-sky-300">
+                    {autoOptimizeFontStyle ? "ON" : "OFF"}
+                  </span>
+                </label>
 
                 {activeFontEntry?.encoding === "wijesekara_fm" && (
                   <div className="border-b border-violet-500/20 bg-violet-950/35 px-3 py-1.5 text-[10px] text-violet-200">
@@ -5892,35 +6898,34 @@ export default function TikTokLyricsVideoEditor() {
                 )}
 
                 {/* Aesthetic Mini-Canvas Real Font Render Stage */}
-                <div className="relative flex min-h-[115px] flex-col items-center justify-center overflow-hidden bg-gradient-to-b from-amber-900/35 via-zinc-950 to-black px-4 py-5 text-center">
+                <div className="relative flex min-h-[115px] flex-col items-center justify-center overflow-hidden bg-gradient-to-b from-slate-900 via-zinc-950 to-black px-4 py-5 text-center">
                   {watermarkText && (
                     <span className="pointer-events-none absolute bottom-1 left-1/2 -translate-x-1/2 whitespace-nowrap font-serif text-[7.5px] italic tracking-wider text-white/55">
                       {watermarkText}
                     </span>
                   )}
                   <span className="pointer-events-none absolute right-2.5 top-2 rounded bg-black/60 px-1.5 py-0.5 text-[9px] font-mono text-zinc-400">
-                    {fontSize}px • {boldText ? "Bold" : "Regular"}{italicText ? " Italic" : ""}
+                    {fontSize}px • {effectiveLiveFontWeight >= 700 ? "Bold" : "Regular"}{italicText ? " Italic" : ""}
                   </span>
 
                   <p
                     key={`${selectedFontFamily}-${fontPreviewAnimKey}`}
-                    className="leading-snug transition-all duration-300"
+                    className="leading-snug transition-all duration-300 antialiased"
                     style={{
                       fontFamily: getCssFontFamily(selectedFontFamily),
                       fontSize: `${Math.max(18, Math.min(36, Math.round(fontSize * 0.62)))}px`,
                       color: effectiveLiveCaptionColor,
-                      fontWeight: boldText ? 700 : 400,
+                      fontWeight: effectiveLiveFontWeight,
                       fontStyle: italicText ? "italic" : "normal",
                       WebkitTextStroke:
                         fontThickness > 0
                           ? `${(fontThickness * 2 * 0.62).toFixed(2)}px ${effectiveLiveCaptionColor}`
                           : undefined,
                       paintOrder: "stroke fill",
-                      textShadow: `0 2px ${Math.round(
-                        shadowDepth * 3.5
-                      )}px rgba(0,0,0,0.95), 0 0 ${Math.round(
-                        outlineWidth * 2.5
-                      )}px rgba(0,0,0,0.95)`,
+                      textShadow:
+                        fontGlowBoost > 0.02
+                          ? `0 0 ${Math.round(4 + fontGlowBoost * 10)}px rgba(255,255,255,${(0.25 + fontGlowBoost * 0.4).toFixed(2)}), 0 2px ${Math.max(4, Math.round(shadowDepth * 3.5))}px rgba(0,0,0,0.85)`
+                          : `0 2px ${Math.max(4, Math.round(shadowDepth * 3.5))}px rgba(0,0,0,0.85)`,
                     }}
                   >
                     {formatActiveFontText(effectiveFontSampleText)}
@@ -6246,26 +7251,76 @@ export default function TikTokLyricsVideoEditor() {
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-zinc-300">
-                    Lyric Transition (මාරු වන ආකාරය)
-                  </label>
-                  <select
-                    value={lyricTransition}
-                    onChange={(e) => setLyricTransition(e.target.value as LyricTransition)}
-                    className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-zinc-100"
-                  >
-                    <option value="auto">✨ Auto (Follow Style Preset)</option>
-                    <option value="word_fade">🌊 Word-by-Word Fade (වචනයෙන් වචනය)</option>
-                    <option value="soft_fade">🌫️ Soft Line Fade In / Out</option>
-                    <option value="pop_scale">💥 Pop Scale Bounce</option>
-                    <option value="slide_up">⬆️ Smooth Slide Up + Fade</option>
-                    <option value="instant">⚡ Instant Crisp Cut</option>
-                  </select>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <label className="text-xs font-medium text-zinc-300">
+                      Lyric Display Style
+                    </label>
+                    {lyricTransition !== "auto" && (
+                      <button
+                        type="button"
+                        onClick={() => setLyricTransition("auto")}
+                        className="text-[10px] text-zinc-400 underline hover:text-zinc-200"
+                      >
+                        Reset to Preset
+                      </button>
+                    )}
+                  </div>
+                  {(() => {
+                    const resolvedDisplayStyle: Exclude<LyricTransition, "auto"> =
+                      lyricTransition === "auto"
+                        ? stylePreset === "rw_aesthetic_sinhala"
+                          ? "word_fade"
+                          : stylePreset === "soft_line_fade"
+                            ? "soft_fade"
+                            : "pop_scale"
+                        : lyricTransition;
+                    return (
+                      <div className="space-y-2">
+                        {LYRIC_DISPLAY_STYLE_GROUPS.map((group) => (
+                          <div key={group.id} className="space-y-1">
+                            <div className="flex items-center justify-between text-[10px]">
+                              <span className="font-semibold text-zinc-300">{group.heading}</span>
+                              <span className="text-zinc-500">{group.sublabel}</span>
+                            </div>
+                            <div
+                              className={`grid gap-1.5 ${
+                                group.options.length === 3 ? "grid-cols-3" : "grid-cols-2"
+                              }`}
+                            >
+                              {group.options.map((opt) => {
+                                const isActive = resolvedDisplayStyle === opt.value;
+                                return (
+                                  <button
+                                    key={opt.value}
+                                    type="button"
+                                    onClick={() => setLyricTransition(opt.value)}
+                                    className={`rounded-lg border px-2 py-1.5 text-left transition ${
+                                      isActive
+                                        ? "border-amber-400 bg-amber-400/15 text-amber-200"
+                                        : "border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700 hover:text-white"
+                                    }`}
+                                  >
+                                    <div className="flex items-center gap-1 text-[11px] font-bold leading-tight">
+                                      <span>{opt.icon}</span>
+                                      <span className="truncate">{opt.label}</span>
+                                    </div>
+                                    <div className="mt-0.5 truncate text-[9px] text-zinc-400">
+                                      {opt.desc}
+                                    </div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <div>
                   <div className="mb-1 flex items-center justify-between text-[11px] text-zinc-400">
-                    <span>Lyric Display Speed (වේගය)</span>
+                    <span>Lyric Display Speed</span>
                     <div className="flex items-center gap-2">
                       {Math.abs(lyricAnimationSpeed - 1.0) > 0.01 && (
                         <button
@@ -7368,35 +8423,26 @@ export default function TikTokLyricsVideoEditor() {
                     <video
                       ref={previewVideoRef}
                       src={previewClipUrl}
-                      autoPlay
                       loop
                       muted
                       playsInline
+                      preload="auto"
                       onLoadedMetadata={(e) => {
                         if (e.currentTarget.duration && isFinite(e.currentTarget.duration)) {
                           const dur = Number(e.currentTarget.duration.toFixed(2));
                           setDetectedClipDuration(dur);
                         }
-                      }}
-                      onTimeUpdate={(e) => {
-                        if (visualClips.length > 1 && selectedSingleClipIdx === null) return;
-                        if (effectiveVideoSegments.length === 0) return;
-                        if (videoSegments.length === 0 && clipTrimStart <= 0 && clipTrimEnd <= 0) return;
-                        const t = e.currentTarget.currentTime;
-                        const inAnySeg = effectiveVideoSegments.some(
-                          (s) => t >= s.start - 0.08 && t <= s.end + 0.08
-                        );
-                        if (!inAnySeg) {
-                          const nextSeg =
-                            effectiveVideoSegments.find((s) => s.start > t) ||
-                            effectiveVideoSegments[0];
-                          if (nextSeg) {
-                            e.currentTarget.currentTime = nextSeg.start;
-                          }
+                        e.currentTarget.playbackRate = Math.max(0.5, clipSpeed || 1.0);
+                        e.currentTarget.currentTime = mapTimelineSecToVideoSourceSec(currentAudioTime);
+                        if (isAudioPlaying) {
+                          e.currentTarget.play().catch(() => { });
+                        } else {
+                          e.currentTarget.pause();
                         }
                       }}
-                      className="h-full w-full object-cover transition-transform duration-300"
+                      className="h-full w-full object-cover"
                       style={{
+                        willChange: "transform",
                         objectPosition: `${videoPosXPercent}% ${videoPosYPercent}%`,
                         transformOrigin: `${videoPosXPercent}% ${videoPosYPercent}%`,
                         transform: `scale(${videoZoom}) scaleX(${mirrorFlip ? -1 : 1})`,
@@ -7482,7 +8528,7 @@ export default function TikTokLyricsVideoEditor() {
                                 : "pop_scale"
                             : lyricTransition;
                         const relMs =
-                          (currentAudioTime -
+                          (activeLyricClockSec -
                             (activeSyncedLine.start + lyricsOffsetSec)) *
                           1000;
                         const lineDurMs = Math.max(
@@ -7521,10 +8567,58 @@ export default function TikTokLyricsVideoEditor() {
                           effectiveTrans === "slide_up" && relMs < slideDurMs
                             ? Math.round(14 * (1 - Math.max(0, relMs) / slideDurMs))
                             : 0;
+                        const isWordMode =
+                          effectiveTrans === "word_fade" ||
+                          effectiveTrans === "word_highlight" ||
+                          effectiveTrans === "word_pop";
                         const wholeLineAlpha =
                           effectiveTrans === "word_fade"
                             ? 1
-                            : Math.max(0.05, Math.min(1, lineFadeInAlpha * fadeOutAlpha));
+                            : effectiveTrans === "word_highlight"
+                              ? Math.max(0.05, Math.min(1, lineFadeInAlpha * fadeOutAlpha))
+                              : effectiveTrans === "word_pop"
+                                ? 1
+                                : Math.max(0.05, Math.min(1, lineFadeInAlpha * fadeOutAlpha));
+
+                        if (effectiveTrans === "word_pop" && previewWords.length > 0) {
+                          let activeWordIdx = 0;
+                          for (let i = 0; i < previewWords.length; i++) {
+                            if (relMs >= previewWords[i].start_ms) {
+                              activeWordIdx = i;
+                            }
+                          }
+                          const activeWord = previewWords[activeWordIdx];
+                          const wordRelMs = Math.max(0, relMs - activeWord.start_ms);
+                          const popHalf = Math.max(25, Math.round(75 / speed));
+                          const wordPopScale =
+                            wordRelMs < popHalf
+                              ? 1 + 0.1 * (wordRelMs / popHalf)
+                              : wordRelMs < popHalf * 2
+                                ? 1.1 - 0.1 * ((wordRelMs - popHalf) / popHalf)
+                                : 1;
+                          return (
+                            <p
+                              key={`${activeSyncedLine.start}-${activeWordIdx}`}
+                              className="leading-snug"
+                              style={{
+                                fontFamily: getCssFontFamily(selectedFontFamily),
+                                fontSize: `${liveCaptionFontSizePx}px`,
+                                color: effectiveLiveCaptionColor,
+                                fontWeight: effectiveLiveFontWeight,
+                                fontStyle: italicText ? "italic" : "normal",
+                                WebkitTextStroke: liveCaptionTextStroke,
+                                paintOrder: "stroke fill",
+                                textShadow: liveCaptionTextShadow,
+                                opacity: Math.max(0.08, fadeOutAlpha),
+                                transform: `scale(${wordPopScale})`,
+                                transition: `transform ${Math.max(25, Math.round(65 / speed))}ms ease-out`,
+                              }}
+                            >
+                              {formatActiveFontText(activeWord.word)}
+                            </p>
+                          );
+                        }
+
                         return (
                           <p
                             className="leading-snug"
@@ -7542,24 +8636,32 @@ export default function TikTokLyricsVideoEditor() {
                               transition: `opacity ${Math.max(30, Math.round(90 / speed))}ms linear, transform ${Math.max(30, Math.round(90 / speed))}ms ease-out`,
                             }}
                           >
-                            {effectiveTrans === "word_fade" && previewWords.length > 0
+                            {isWordMode && previewWords.length > 0
                               ? previewWords.map((wt, wIdx) => {
                                 const rawWordDur = Math.max(wt.end_ms - wt.start_ms, 100);
                                 const scaledEnd = wt.start_ms + Math.max(45, rawWordDur / speed);
+                                const minDimAlpha = effectiveTrans === "word_highlight" ? 0.36 : 0.06;
                                 const wordAlpha =
                                   relMs <= wt.start_ms
-                                    ? 0.08
+                                    ? minDimAlpha
                                     : relMs >= scaledEnd
                                       ? 1.0
-                                      : (relMs - wt.start_ms) /
-                                      Math.max(scaledEnd - wt.start_ms, 45);
+                                      : minDimAlpha +
+                                        (1.0 - minDimAlpha) *
+                                          ((relMs - wt.start_ms) /
+                                            Math.max(scaledEnd - wt.start_ms, 45));
                                 return (
                                   <span
                                     key={wIdx}
                                     style={{
                                       opacity: Math.max(
                                         0.05,
-                                        Math.min(1, wordAlpha * fadeOutAlpha)
+                                        Math.min(
+                                          1,
+                                          effectiveTrans === "word_highlight"
+                                            ? wordAlpha
+                                            : wordAlpha * fadeOutAlpha
+                                        )
                                       ),
                                       transition: `opacity ${Math.max(30, Math.round(90 / speed))}ms linear`,
                                     }}
@@ -7748,31 +8850,55 @@ export default function TikTokLyricsVideoEditor() {
 
           {/* Synchronized Player Transport Bar below Preview */}
           <div className="relative z-10 flex w-full max-w-3xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-800/90 bg-zinc-950/90 px-4 py-2 shadow-xl backdrop-blur-md">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={toggleMasterPlayPause}
-                disabled={!songPreviewUrl}
-                title={songPreviewUrl ? "Play/Pause (Space)" : "Fetch a song first to play"}
+                disabled={!songPreviewUrl && visualClips.length === 0}
+                title={
+                  songPreviewUrl || visualClips.length > 0
+                    ? "Play / Pause (Space)"
+                    : "Upload a video clip or load a song to play"
+                }
                 className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-amber-300 to-amber-500 text-black shadow-md shadow-amber-500/20 transition hover:brightness-105 disabled:opacity-40"
               >
                 {isAudioPlaying ? <Pause className="h-4 w-4 fill-current" /> : <Play className="h-4 w-4 fill-current ml-0.5" />}
               </button>
               <button
                 type="button"
-                disabled={!songPreviewUrl}
-                onClick={() => seekAudioTo(currentAudioTime - 2)}
+                disabled={!songPreviewUrl && visualClips.length === 0}
+                onClick={() => seekAudioTo(getActivePlayheadSec() - 1)}
+                title="Step back 1s (←)"
                 className="rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] font-medium text-zinc-300 hover:border-zinc-700 hover:text-white disabled:opacity-40"
               >
-                -2s
+                -1s
               </button>
               <button
                 type="button"
-                disabled={!songPreviewUrl}
-                onClick={() => seekAudioTo(currentAudioTime + 2)}
+                disabled={!songPreviewUrl && visualClips.length === 0}
+                onClick={() => seekAudioTo(getActivePlayheadSec() - 0.1)}
+                title="Nudge back 0.1s (Shift+←)"
+                className="rounded-lg border border-zinc-800 bg-zinc-900 px-1.5 py-1 font-mono text-[10px] font-medium text-zinc-400 hover:border-zinc-700 hover:text-white disabled:opacity-40"
+              >
+                -0.1
+              </button>
+              <button
+                type="button"
+                disabled={!songPreviewUrl && visualClips.length === 0}
+                onClick={() => seekAudioTo(getActivePlayheadSec() + 0.1)}
+                title="Nudge forward 0.1s (Shift+→)"
+                className="rounded-lg border border-zinc-800 bg-zinc-900 px-1.5 py-1 font-mono text-[10px] font-medium text-zinc-400 hover:border-zinc-700 hover:text-white disabled:opacity-40"
+              >
+                +0.1
+              </button>
+              <button
+                type="button"
+                disabled={!songPreviewUrl && visualClips.length === 0}
+                onClick={() => seekAudioTo(getActivePlayheadSec() + 1)}
+                title="Step forward 1s (→)"
                 className="rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] font-medium text-zinc-300 hover:border-zinc-700 hover:text-white disabled:opacity-40"
               >
-                +2s
+                +1s
               </button>
               <span className="tabular-timecode rounded-lg border border-zinc-800/90 bg-zinc-900/90 px-2.5 py-1 font-mono text-xs font-bold text-amber-300">
                 {formatTimecode(currentAudioTime)}{" "}
@@ -7813,7 +8939,11 @@ export default function TikTokLyricsVideoEditor() {
                 </span>
               ) : (
                 <span className="text-zinc-400">
-                  {songPreviewUrl ? "Ready to Play" : "Load Song in Audio Tab"}
+                  {songPreviewUrl
+                    ? "Ready to Play"
+                    : visualClips.length > 0
+                      ? "Video Ready • Space to Play"
+                      : "Load Video or Song"}
                 </span>
               )}
               <button
@@ -7830,16 +8960,20 @@ export default function TikTokLyricsVideoEditor() {
             </div>
 
             {showShortcutsHelp && (
-              <div className="animate-studio-pop absolute bottom-12 right-2 z-40 w-60 rounded-xl border border-zinc-700 bg-zinc-950/95 p-3 text-[11px] text-zinc-300 shadow-2xl backdrop-blur">
+              <div className="animate-studio-pop absolute bottom-12 right-2 z-40 w-64 rounded-xl border border-zinc-700 bg-zinc-950/95 p-3 text-[11px] text-zinc-300 shadow-2xl backdrop-blur">
                 <div className="mb-1.5 font-bold text-amber-300">Studio Keyboard Shortcuts</div>
                 <div className="space-y-1">
                   <div className="flex justify-between"><span>Play / Pause</span><kbd className="rounded bg-zinc-800 px-1.5 font-mono text-[10px]">Space</kbd></div>
-                  <div className="flex justify-between"><span>Seek ±2s</span><kbd className="rounded bg-zinc-800 px-1.5 font-mono text-[10px]">← / →</kbd></div>
-                  <div className="flex justify-between"><span>Fine Seek ±0.2s</span><kbd className="rounded bg-zinc-800 px-1.5 font-mono text-[10px]">Shift + ← / →</kbd></div>
-                  <div className="flex justify-between"><span>Snap Line Start</span><kbd className="rounded bg-zinc-800 px-1.5 font-mono text-[10px]">S</kbd></div>
+                  <div className="flex justify-between"><span>Seek ±1s</span><kbd className="rounded bg-zinc-800 px-1.5 font-mono text-[10px]">← / →</kbd></div>
+                  <div className="flex justify-between"><span>Frame Nudge ±0.1s</span><kbd className="rounded bg-zinc-800 px-1.5 font-mono text-[10px]">Shift + ← / →</kbd></div>
+                  <div className="flex justify-between"><span>Select Tool</span><kbd className="rounded bg-zinc-800 px-1.5 font-mono text-[10px]">V</kbd></div>
+                  <div className="flex justify-between"><span>Razor / Cut Tool</span><kbd className="rounded bg-zinc-800 px-1.5 font-mono text-[10px]">C</kbd></div>
+                  <div className="flex justify-between"><span>Split at Playhead</span><kbd className="rounded bg-zinc-800 px-1.5 font-mono text-[10px]">Ctrl + B</kbd></div>
+                  <div className="flex justify-between"><span>Ripple Trim Left / Right</span><kbd className="rounded bg-zinc-800 px-1.5 font-mono text-[10px]">Q / W</kbd></div>
+                  <div className="flex justify-between"><span>Delete Selected Part</span><kbd className="rounded bg-zinc-800 px-1.5 font-mono text-[10px]">Del</kbd></div>
+                  <div className="flex justify-between"><span>Snap Caption Start</span><kbd className="rounded bg-zinc-800 px-1.5 font-mono text-[10px]">S</kbd></div>
                   <div className="flex justify-between"><span>Theater Mode</span><kbd className="rounded bg-zinc-800 px-1.5 font-mono text-[10px]">F</kbd></div>
-                  <div className="flex justify-between"><span>Undo</span><kbd className="rounded bg-zinc-800 px-1.5 font-mono text-[10px]">⌘ / Ctrl + Z</kbd></div>
-                  <div className="flex justify-between"><span>Redo</span><kbd className="rounded bg-zinc-800 px-1.5 font-mono text-[10px]">⌘⇧Z / Ctrl+Y</kbd></div>
+                  <div className="flex justify-between"><span>Undo / Redo</span><kbd className="rounded bg-zinc-800 px-1.5 font-mono text-[10px]">Ctrl+Z / Y</kbd></div>
                 </div>
               </div>
             )}
@@ -7897,83 +9031,128 @@ export default function TikTokLyricsVideoEditor() {
               Split Caption
             </button>
 
-            {/* Main Video Blade & Delete Controls on Timeline */}
-            <div className="inline-flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/10 px-1.5 py-0.5">
+            {/* Pro NLE Video Cut, Razor, Trim & Delete Toolbar */}
+            <div className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/10 px-1.5 py-0.5">
+              {/* Tool Mode Switcher: Select (V) / Razor (C) */}
+              <div className="inline-flex rounded bg-zinc-950 p-0.5 border border-zinc-800">
+                <button
+                  type="button"
+                  disabled={visualClips.length === 0}
+                  onClick={() => {
+                    setIsVideoBladeMode(false);
+                    setVideoHoverRazor(null);
+                  }}
+                  title="Select Tool (V) — click parts to select, drag edges to trim"
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-bold transition disabled:opacity-40 ${!isVideoBladeMode
+                    ? "bg-sky-500 text-black shadow"
+                    : "text-zinc-400 hover:text-white"
+                    }`}
+                >
+                  Select (V)
+                </button>
+                <button
+                  type="button"
+                  disabled={visualClips.length === 0}
+                  onClick={() => {
+                    setIsVideoBladeMode(true);
+                    showToast("Razor Tool (C) ON — hover & click anywhere on Video Track to cut");
+                  }}
+                  title="Razor Tool (C) — hover to scrub exact frame and click anywhere on Video Track to cut"
+                  className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold transition disabled:opacity-40 ${isVideoBladeMode
+                    ? "bg-amber-400 text-black shadow"
+                    : "text-sky-300 hover:text-white"
+                    }`}
+                >
+                  <Scissors className="h-2.5 w-2.5" />
+                  Razor (C)
+                </button>
+              </div>
+
               <button
                 type="button"
                 disabled={visualClips.length === 0}
                 onClick={() => handleBladeVideoAtTime()}
-                title="Blade / Split the main video at the current playhead into two parts"
-                className="inline-flex items-center gap-1 rounded bg-sky-500/25 px-2 py-0.5 text-[11px] font-bold text-sky-200 hover:bg-sky-500/40 disabled:opacity-40"
+                title="Split video at current playhead (Ctrl+B)"
+                className="inline-flex items-center gap-1 rounded bg-sky-500/25 px-2 py-0.5 text-[10px] font-bold text-sky-100 hover:bg-sky-500/40 disabled:opacity-40"
               >
                 <Scissors className="h-3 w-3" />
-                Blade Video
+                Split (Ctrl+B)
               </button>
-              <button
-                type="button"
-                disabled={visualClips.length === 0}
-                onClick={() => {
-                  setIsVideoBladeMode((prev) => {
-                    const next = !prev;
-                    showToast(
-                      next
-                        ? "🔪 Blade Mode ON — click anywhere on the Video Track to cut!"
-                        : "Blade Mode OFF"
-                    );
-                    return next;
-                  });
-                }}
-                title="Toggle Razor/Blade cursor mode — click directly on the Video Track to cut"
-                className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-bold transition disabled:opacity-40 ${isVideoBladeMode
-                  ? "bg-amber-400 text-black shadow"
-                  : "bg-zinc-900/90 text-sky-300 hover:bg-zinc-800"
-                  }`}
-              >
-                🔪 {isVideoBladeMode ? "Blade ON" : "Razor"}
-              </button>
+
               <button
                 type="button"
                 disabled={visualClips.length === 0}
                 onClick={() => handleTrimVideoAtPlayhead("in")}
-                title="Trim Video Start ([ In) to current playhead"
+                title="Ripple Trim Left (Q) — remove everything before playhead in current part"
                 className="rounded bg-zinc-900/90 px-1.5 py-0.5 text-[10px] font-bold text-sky-200 hover:bg-sky-500/25 disabled:opacity-40"
               >
-                [ Trim In
+                [ Trim Left (Q)
               </button>
               <button
                 type="button"
                 disabled={visualClips.length === 0}
                 onClick={() => handleTrimVideoAtPlayhead("out")}
-                title="Trim Video End (Out ]) to current playhead"
+                title="Ripple Trim Right (W) — remove everything after playhead in current part"
                 className="rounded bg-zinc-900/90 px-1.5 py-0.5 text-[10px] font-bold text-sky-200 hover:bg-sky-500/25 disabled:opacity-40"
               >
-                Trim Out ]
+                Trim Right (W) ]
               </button>
+
               <button
                 type="button"
-                disabled={visualClips.length === 0}
+                disabled={visualClips.length === 0 || effectiveVideoSegments.length <= 1}
                 onClick={() => handleDeleteVideoSegment()}
                 title={
                   effectiveVideoSegments.length > 1
-                    ? `Delete selected cut video Part #${(selectedVideoSegmentIdx ?? 0) + 1}`
-                    : "Split the video first using Razor / Blade Video to delete an unwanted section"
+                    ? `Delete selected Part #${(selectedVideoSegmentIdx ?? 0) + 1} (Del / Backspace)`
+                    : "Split the video first using Razor (C) or Split (Ctrl+B) to delete an unwanted section"
                 }
-                className="inline-flex items-center gap-1 rounded bg-red-500/20 border border-red-500/40 px-2 py-0.5 text-[10px] font-bold text-red-200 hover:bg-red-500/35 disabled:opacity-40"
+                className="inline-flex items-center gap-1 rounded bg-red-500/20 border border-red-500/45 px-2 py-0.5 text-[10px] font-bold text-red-200 hover:bg-red-500/35 disabled:opacity-35 disabled:cursor-not-allowed"
               >
                 <Trash2 className="h-3 w-3" />
                 {effectiveVideoSegments.length > 1
-                  ? `Delete Part #${(selectedVideoSegmentIdx ?? 0) + 1}`
-                  : "Delete Part"}
+                  ? `Delete #${(selectedVideoSegmentIdx ?? 0) + 1} (Del)`
+                  : "Delete"}
               </button>
-              {(videoSegments.length > 1 || clipTrimStart > 0 || clipTrimEnd > 0) && (
+
+              {(videoSegments.length > 0 || clipTrimStart > 0 || clipTrimEnd > 0) && (
                 <button
                   type="button"
                   onClick={handleRestoreFullVideo}
-                  title="Restore full uncut main video"
+                  title="Reset all cuts and restore full original video"
                   className="inline-flex items-center gap-0.5 rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-300 hover:text-white"
                 >
                   <RotateCcw className="h-2.5 w-2.5" />
-                  Full
+                  Reset Cuts
+                </button>
+              )}
+
+              {songPreviewUrl && visualClips.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    hasUserToggledAudioLinkRef.current = true;
+                    setIsAudioLinkedToVideo((prev) => {
+                      const next = !prev;
+                      showToast(
+                        next
+                          ? "🔗 Audio Linked to Video Cuts — cutting video also cuts song audio & timeline duration"
+                          : "🔓 Audio Unlinked — video will loop to match full song length"
+                      );
+                      return next;
+                    });
+                  }}
+                  title={
+                    isEffectiveLinkedAv
+                      ? "Audio & Lyrics are linked to Video Cuts (click to unlink and loop video over full song)"
+                      : "Audio is independent (click to link Audio & Lyrics to Video Cuts)"
+                  }
+                  className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-bold transition ${isEffectiveLinkedAv
+                    ? "bg-emerald-500/25 border border-emerald-400/50 text-emerald-200 hover:bg-emerald-500/35"
+                    : "bg-zinc-900 border border-zinc-700 text-zinc-400 hover:text-white"
+                    }`}
+                >
+                  {isEffectiveLinkedAv ? "🔗 A/V Linked" : "🔓 Loop Mode"}
                 </button>
               )}
             </div>
@@ -8215,8 +9394,9 @@ export default function TikTokLyricsVideoEditor() {
               className="relative min-h-full min-w-full"
               style={{ width: `${Math.max(100, Math.round(timelineZoom * 100))}%` }}
             >
-              {/* Playhead Vertical Line */}
+              {/* Playhead Vertical Line (Driven at 60fps via ref with zero React re-renders) */}
               <div
+                ref={playheadLineRef}
                 className="pointer-events-none absolute inset-y-0 z-30 w-0.5 bg-amber-400 shadow-[0_0_8px_#fbbf24]"
                 style={{
                   left: `${Math.min(100, (currentAudioTime / totalTimelineDuration) * 100)}%`,
@@ -8272,64 +9452,35 @@ export default function TikTokLyricsVideoEditor() {
                     Click &ldquo;⚡ Fetch &amp; Auto-Sync Song&rdquo; to populate synced Sinhala captions on this track...
                   </div>
                 ) : (
-                  editableTimeline.map((line, idx) => {
-                    const leftPct = Math.max(
-                      0,
-                      ((line.start + lyricsOffsetSec) / totalTimelineDuration) * 100
-                    );
-                    const widthPct = Math.max(
-                      1.2,
-                      ((line.end - line.start) / totalTimelineDuration) * 100
-                    );
-                    const isSelected = selectedCaptionIdx === idx;
-                    const isDraggingThis = dragCaptionState?.idx === idx;
-                    const isPlayingNow =
-                      currentAudioTime >= line.start + lyricsOffsetSec &&
-                      currentAudioTime <= line.end + lyricsOffsetSec;
+                  editableTimeline.flatMap((line, idx) => {
+                    const dispStart = line.start + lyricsOffsetSec;
+                    const dispEnd = line.end + lyricsOffsetSec;
+                    const intervals = isEffectiveLinkedAv
+                      ? mapSourceIntervalToEditedIntervals(dispStart, dispEnd)
+                      : [{ start: dispStart, end: dispEnd }];
+                    return intervals.map((iv, ivIdx) => {
+                      const leftPct = Math.max(
+                        0,
+                        (iv.start / totalTimelineDuration) * 100
+                      );
+                      const widthPct = Math.max(
+                        1.2,
+                        ((iv.end - iv.start) / totalTimelineDuration) * 100
+                      );
+                      const isSelected = selectedCaptionIdx === idx;
+                      const isDraggingThis = dragCaptionState?.idx === idx;
+                      const isPlayingNow =
+                        activeLyricClockSec >= dispStart &&
+                        activeLyricClockSec <= dispEnd;
 
-                    return (
-                      <div
-                        key={idx}
-                        onPointerDown={(e) => {
-                          e.stopPropagation();
-                          setSelectedCaptionIdx(idx);
-                          setDragCaptionState({
-                            mode: "move",
-                            idx,
-                            startX: e.clientX,
-                            origStart: line.start,
-                            origEnd: line.end,
-                            moved: false,
-                          });
-                        }}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (dragCaptionState?.moved) return;
-                          setSelectedCaptionIdx(idx);
-                          seekAudioTo(line.start + lyricsOffsetSec);
-                        }}
-                        title={`${line.start}s -> ${line.end}s (Drag to move, drag edges to resize): ${line.text}`}
-                        className={`group absolute top-2 bottom-2 flex items-center overflow-hidden rounded-lg border px-2.5 py-1 text-[11px] select-none transition-colors ${isDraggingThis
-                          ? "z-30 cursor-grabbing border-white bg-amber-300 text-black font-bold shadow-xl ring-2 ring-amber-400/60"
-                          : isSelected
-                            ? "z-20 cursor-grab border-white bg-amber-400 text-black font-bold shadow-lg"
-                            : isPlayingNow
-                              ? "z-10 cursor-grab border-amber-400 bg-amber-400/25 text-white font-semibold"
-                              : "cursor-grab border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:border-amber-400"
-                          }`}
-                        style={{
-                          left: `${leftPct}%`,
-                          width: `${widthPct}%`,
-                          fontFamily: editableUiFontFamily,
-                        }}
-                      >
-                        {/* Left Resize Handle (Adjust Start Time on Timeline) */}
+                      return (
                         <div
+                          key={`${idx}-${ivIdx}`}
                           onPointerDown={(e) => {
                             e.stopPropagation();
                             setSelectedCaptionIdx(idx);
                             setDragCaptionState({
-                              mode: "resize-start",
+                              mode: "move",
                               idx,
                               startX: e.clientX,
                               origStart: line.start,
@@ -8337,111 +9488,211 @@ export default function TikTokLyricsVideoEditor() {
                               moved: false,
                             });
                           }}
-                          onClick={(e) => e.stopPropagation()}
-                          title="Drag left edge to adjust start time"
-                          className="absolute left-0 top-0 bottom-0 z-10 flex w-2 cursor-ew-resize items-center justify-center bg-black/20 opacity-70 hover:bg-white/40 hover:opacity-100"
-                        >
-                          <div className="h-4 w-0.5 rounded-full bg-current" />
-                        </div>
-
-                        <div className="w-full truncate px-0.5 text-center">
-                          {isDraggingThis
-                            ? `${line.start.toFixed(1)}s–${line.end.toFixed(1)}s • ${line.text}`
-                            : line.text}
-                        </div>
-
-                        {/* Right Resize Handle (Adjust End Time on Timeline) */}
-                        <div
-                          onPointerDown={(e) => {
+                          onClick={(e) => {
                             e.stopPropagation();
+                            if (dragCaptionState?.moved) return;
                             setSelectedCaptionIdx(idx);
-                            setDragCaptionState({
-                              mode: "resize-end",
-                              idx,
-                              startX: e.clientX,
-                              origStart: line.start,
-                              origEnd: line.end,
-                              moved: false,
-                            });
+                            seekAudioTo(iv.start);
                           }}
-                          onClick={(e) => e.stopPropagation()}
-                          title="Drag right edge to adjust end time"
-                          className="absolute right-0 top-0 bottom-0 z-10 flex w-2 cursor-ew-resize items-center justify-center bg-black/20 opacity-70 hover:bg-white/40 hover:opacity-100"
+                          title={`${line.start}s -> ${line.end}s (Drag to move, drag edges to resize): ${line.text}`}
+                          className={`group absolute top-2 bottom-2 flex items-center overflow-hidden rounded-lg border px-2.5 py-1 text-[11px] select-none transition-colors ${isDraggingThis
+                            ? "z-30 cursor-grabbing border-white bg-amber-300 text-black font-bold shadow-xl ring-2 ring-amber-400/60"
+                            : isSelected
+                              ? "z-20 cursor-grab border-white bg-amber-400 text-black font-bold shadow-lg"
+                              : isPlayingNow
+                                ? "z-10 cursor-grab border-amber-400 bg-amber-400/25 text-white font-semibold"
+                                : "cursor-grab border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:border-amber-400"
+                            }`}
+                          style={{
+                            left: `${leftPct}%`,
+                            width: `${widthPct}%`,
+                            fontFamily: editableUiFontFamily,
+                          }}
                         >
-                          <div className="h-4 w-0.5 rounded-full bg-current" />
+                          {/* Left Resize Handle (Adjust Start Time on Timeline) */}
+                          <div
+                            onPointerDown={(e) => {
+                              e.stopPropagation();
+                              setSelectedCaptionIdx(idx);
+                              setDragCaptionState({
+                                mode: "resize-start",
+                                idx,
+                                startX: e.clientX,
+                                origStart: line.start,
+                                origEnd: line.end,
+                                moved: false,
+                              });
+                            }}
+                            onClick={(e) => e.stopPropagation()}
+                            title="Drag left edge to adjust start time"
+                            className="absolute left-0 top-0 bottom-0 z-10 flex w-2 cursor-ew-resize items-center justify-center bg-black/20 opacity-70 hover:bg-white/40 hover:opacity-100"
+                          >
+                            <div className="h-4 w-0.5 rounded-full bg-current" />
+                          </div>
+
+                          <div className="w-full truncate px-0.5 text-center">
+                            {isDraggingThis
+                              ? `${line.start.toFixed(1)}s–${line.end.toFixed(1)}s • ${line.text}`
+                              : line.text}
+                          </div>
+
+                          {/* Right Resize Handle (Adjust End Time on Timeline) */}
+                          <div
+                            onPointerDown={(e) => {
+                              e.stopPropagation();
+                              setSelectedCaptionIdx(idx);
+                              setDragCaptionState({
+                                mode: "resize-end",
+                                idx,
+                                startX: e.clientX,
+                                origStart: line.start,
+                                origEnd: line.end,
+                                moved: false,
+                              });
+                            }}
+                            onClick={(e) => e.stopPropagation()}
+                            title="Drag right edge to adjust end time"
+                            className="absolute right-0 top-0 bottom-0 z-10 flex w-2 cursor-ew-resize items-center justify-center bg-black/20 opacity-70 hover:bg-white/40 hover:opacity-100"
+                          >
+                            <div className="h-4 w-0.5 rounded-full bg-current" />
+                          </div>
                         </div>
-                      </div>
-                    );
+                      );
+                    });
                   })
                 )}
               </div>
 
-              {/* TRACK 2: AI VIDEO SMOOTH REPLAY LOOP TRACK (With Blade Split & Delete Part Support) */}
+              {/* TRACK 2: PRO NLE VIDEO TRACK (Hover Razor Scrub, Edge Trim Handles, Split & Ripple Delete) */}
               <div
+                ref={videoTrackRef}
+                onMouseMove={(e) => {
+                  if (!isVideoBladeMode || visualClips.length === 0 || dragVideoTrimState) return;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  if (rect.width <= 0) return;
+                  const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                  const hoverTimelineSec = Number((ratio * totalTimelineDuration).toFixed(2));
+                  const resolved = resolveTimelinePosToVideoSegment(hoverTimelineSec);
+                  if (!resolved) {
+                    setVideoHoverRazor(null);
+                    return;
+                  }
+                  setVideoHoverRazor({
+                    timelineSec: hoverTimelineSec,
+                    sourceSec: resolved.sourceSec,
+                    leftPct: ratio * 100,
+                    segIdx: resolved.segIdx,
+                  });
+                  // Throttled live frame-scrub preview under the razor cursor when paused
+                  const nowMs = performance.now();
+                  if (
+                    !isAudioPlaying &&
+                    previewVideoRef.current &&
+                    previewVideoRef.current.readyState >= 1 &&
+                    !previewVideoRef.current.seeking &&
+                    nowMs - lastHoverScrubMsRef.current > 60
+                  ) {
+                    lastHoverScrubMsRef.current = nowMs;
+                    previewVideoRef.current.currentTime = resolved.sourceSec;
+                  }
+                }}
+                onMouseLeave={() => {
+                  if (videoHoverRazor) {
+                    setVideoHoverRazor(null);
+                    if (!isAudioPlaying && previewVideoRef.current) {
+                      previewVideoRef.current.currentTime = mapTimelineSecToVideoSourceSec(currentAudioTime);
+                    }
+                  }
+                }}
                 onClick={(e) => {
+                  if (dragVideoTrimState?.moved) return;
                   const rect = e.currentTarget.getBoundingClientRect();
                   const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-                  const clickedSec = ratio * totalTimelineDuration;
+                  const clickedSec = Number((ratio * totalTimelineDuration).toFixed(2));
                   if (isVideoBladeMode && visualClips.length > 0) {
                     seekAudioTo(clickedSec);
-                    handleBladeVideoAtTime(clickedSec);
+                    handleBladeVideoAtTime(clickedSec, true);
                     return;
                   }
                   seekAudioTo(clickedSec);
                 }}
-                className={`relative flex h-12 items-center border-b border-zinc-800/80 bg-zinc-950/60 ${isVideoBladeMode ? "cursor-crosshair ring-1 ring-inset ring-amber-400/40" : "cursor-pointer"
+                className={`relative flex h-14 items-center border-b border-zinc-800/80 bg-zinc-950/60 ${isVideoBladeMode
+                  ? "cursor-crosshair ring-1 ring-inset ring-amber-400/50"
+                  : "cursor-pointer"
                   }`}
               >
-                <div className="pointer-events-none sticky left-2 z-20 rounded bg-zinc-900/90 px-2 py-0.5 text-[10px] font-bold text-sky-300 border border-zinc-800">
+                {/* Live Hover Razor Cut Guide Line & Timestamp Pill */}
+                {isVideoBladeMode && videoHoverRazor && visualClips.length > 0 && (
+                  <div
+                    className="pointer-events-none absolute inset-y-0 z-30 w-0.5 bg-red-400 shadow-[0_0_8px_rgba(248,113,113,0.95)]"
+                    style={{ left: `${videoHoverRazor.leftPct}%` }}
+                  >
+                    <div className="absolute -top-0.5 -translate-x-1/2 whitespace-nowrap rounded bg-red-500 px-1.5 py-0.5 font-mono text-[9px] font-bold text-white shadow">
+                      ✂ {videoHoverRazor.sourceSec.toFixed(2)}s
+                    </div>
+                  </div>
+                )}
+
+                <div className="pointer-events-none sticky left-2 z-20 rounded bg-zinc-900/95 px-2 py-0.5 text-[10px] font-bold text-sky-300 border border-zinc-800 shadow">
                   🎬 Video Track (
                   {visualClips.length > 1 && selectedSingleClipIdx === null
-                    ? `✨ Mixing & Blending ${visualClips.length} Clips`
+                    ? `Mix ${visualClips.length} Clips`
                     : selectedSingleClipIdx !== null
-                      ? `🔁 Repeating Clip #${selectedSingleClipIdx + 1}`
-                      : `${effectiveVideoSegments.length} part${effectiveVideoSegments.length > 1 ? "s" : ""
-                      }`}
-                  {" • "}
-                  {loopMode})
+                      ? `Clip #${selectedSingleClipIdx + 1}`
+                      : `${effectiveVideoSegments.length} part${effectiveVideoSegments.length > 1 ? "s" : ""} • ${effectiveClipLen.toFixed(1)}s`}
+                  )
                   {isVideoBladeMode
-                    ? " • 🔪 Click Video Bar to Cut"
-                    : effectiveVideoSegments.length > 1
-                      ? " • Click Part to Select & 🗑️ Delete"
-                      : ""}
+                    ? " • Razor ON: Click to Cut (Esc/V to exit)"
+                    : " • Drag edges to trim • C for Razor"}
                 </div>
 
                 {visualClips.length === 0 ? (
-                  <div className="ml-56 text-xs text-zinc-500">
-                    Upload an AI video clip — use ✂️ Blade Video or 🗑️ Delete on this track.
+                  <div className="ml-64 text-xs text-zinc-500">
+                    Upload a video clip to cut with Razor (C), split (Ctrl+B), edge-trim, or delete parts.
                   </div>
                 ) : (
                   Array.from({ length: loopCountOnTimeline }).flatMap((_, loopIdx) => {
                     const loopBaseSec = loopIdx * effectiveClipLen;
                     const speed = Math.max(0.5, clipSpeed || 1.0);
                     let segOffsetSec = 0;
+                    const isMasterEditable =
+                      loopIdx === 0 && !(visualClips.length > 1 && selectedSingleClipIdx === null);
                     return effectiveVideoSegments.map((seg, segIdx) => {
                       const segDur = Math.max(0.2, (seg.end - seg.start) / speed);
                       const startSec = loopBaseSec + segOffsetSec;
                       segOffsetSec += segDur;
                       if (startSec >= totalTimelineDuration) return null;
                       const endSec = Math.min(totalTimelineDuration, startSec + segDur);
+                      const visibleTimelineDur = Math.max(0.05, endSec - startSec);
                       const leftPct = (startSec / totalTimelineDuration) * 100;
-                      const widthPct = Math.max(1.2, ((endSec - startSec) / totalTimelineDuration) * 100);
+                      const widthPct = Math.max(1.5, (visibleTimelineDur / totalTimelineDuration) * 100);
                       const isSelectedSeg = (selectedVideoSegmentIdx ?? 0) === segIdx;
+                      const isTrimmingThis = dragVideoTrimState?.segIdx === segIdx && loopIdx === 0;
+                      const activePlayhead = getActivePlayheadSec();
+                      const playheadInsideThisMasterSeg =
+                        isMasterEditable &&
+                        activePlayhead > startSec + 0.2 &&
+                        activePlayhead < endSec - 0.2;
+
                       return (
                         <div
                           key={`loop-${loopIdx}-seg-${segIdx}`}
                           onClick={(e) => {
                             e.stopPropagation();
+                            if (dragVideoTrimState?.moved) return;
                             const segRect = e.currentTarget.getBoundingClientRect();
                             const localRatio = Math.max(
                               0,
                               Math.min(1, (e.clientX - segRect.left) / Math.max(1, segRect.width))
                             );
                             const clickedTimelineSec = Number(
-                              (startSec + localRatio * (endSec - startSec)).toFixed(2)
+                              (startSec + localRatio * visibleTimelineDur).toFixed(2)
                             );
                             const clickedSourceSec = Number(
-                              (seg.start + localRatio * (seg.end - seg.start)).toFixed(2)
+                              Math.min(
+                                seg.end,
+                                seg.start + localRatio * visibleTimelineDur * speed
+                              ).toFixed(2)
                             );
                             if (isVideoBladeMode) {
                               seekAudioTo(clickedTimelineSec);
@@ -8454,64 +9705,142 @@ export default function TikTokLyricsVideoEditor() {
                               previewVideoRef.current.currentTime = clickedSourceSec;
                             }
                           }}
-                          title={`Video Part #${segIdx + 1} (${seg.start.toFixed(1)}s–${seg.end.toFixed(1)}s) • Click to select, ✂️ to split, or 🗑️ to delete`}
-                          className={`group absolute top-1.5 bottom-1.5 flex items-center justify-between overflow-hidden rounded-lg border px-2 text-[10px] transition ${isVideoBladeMode
-                            ? "cursor-crosshair border-amber-400/80 bg-amber-500/20 text-amber-100 hover:bg-amber-500/30"
-                            : isSelectedSeg
-                              ? "z-10 border-amber-300 bg-sky-500/35 text-white font-bold shadow-md ring-1 ring-amber-300/60"
-                              : "border-sky-500/40 bg-sky-500/15 text-sky-200 hover:border-sky-300"
+                          title={
+                            isMasterEditable
+                              ? `Part #${segIdx + 1} (${seg.start.toFixed(2)}s–${seg.end.toFixed(2)}s, dur ${(seg.end - seg.start).toFixed(1)}s) • Drag left/right edges to trim, click to select, C for Razor, Del to delete`
+                              : `Loop Replay #${loopIdx + 1} of Part #${segIdx + 1} (edit master Part #${segIdx + 1} at the start of the track)`
+                          }
+                          className={`group absolute top-1.5 bottom-1.5 flex items-center justify-between overflow-hidden rounded-lg border px-2.5 text-[10px] transition ${isTrimmingThis
+                            ? "z-30 border-amber-300 bg-sky-500/45 text-white font-bold shadow-xl ring-2 ring-amber-400/70"
+                            : !isMasterEditable && loopIdx > 0
+                              ? "border-sky-500/20 bg-sky-500/5 text-sky-300/60 border-dashed hover:border-sky-400/40"
+                              : isVideoBladeMode
+                                ? "cursor-crosshair border-amber-400/80 bg-amber-500/20 text-amber-100 hover:bg-amber-500/30"
+                                : isSelectedSeg
+                                  ? "z-10 border-amber-300 bg-sky-500/35 text-white font-bold shadow-md ring-1 ring-amber-300/60"
+                                  : "border-sky-500/45 bg-sky-500/20 text-sky-100 hover:border-sky-300"
                             }`}
                           style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
                         >
-                          <span className="truncate">
-                            {visualClips.length > 1 && selectedSingleClipIdx === null
-                              ? `✨ Mix Clip #${((loopIdx + segIdx) % visualClips.length) + 1} (${visualClips[(loopIdx + segIdx) % visualClips.length]?.name || ""
-                              })`
-                              : selectedSingleClipIdx !== null
-                                ? `🔁 Clip #${selectedSingleClipIdx + 1} Replay #${loopIdx + 1}`
-                                : loopIdx === 0
-                                  ? `🎬 Part #${segIdx + 1}: ${seg.start.toFixed(1)}s–${seg.end.toFixed(1)}s`
-                                  : `✨ Replay #${loopIdx + 1} (Part #${segIdx + 1})`}
-                          </span>
-                          <div className="flex items-center gap-1 shrink-0 z-20">
-                            <button
-                              type="button"
-                              onClick={(e) => {
+                          {/* Draggable Left Edge Trim Handle (Master Segments) */}
+                          {isMasterEditable && !isVideoBladeMode && (
+                            <div
+                              onPointerDown={(e) => {
                                 e.stopPropagation();
                                 setSelectedVideoSegmentIdx(segIdx);
-                                handleBladeVideoSegmentAtSourceTime(
+                                setDragVideoTrimState({
                                   segIdx,
-                                  (seg.start + seg.end) / 2
-                                );
+                                  edge: "left",
+                                  startX: e.clientX,
+                                  origStart: seg.start,
+                                  origEnd: seg.end,
+                                  origTotalDur: totalTimelineDuration,
+                                  moved: false,
+                                });
                               }}
-                              title="Split (Cut) this video part in half"
-                              className="rounded bg-black/60 px-1 py-0.5 text-[9px] font-bold text-sky-200 hover:bg-sky-400 hover:text-black"
+                              onClick={(e) => e.stopPropagation()}
+                              title="Drag left edge to trim start"
+                              className="absolute left-0 top-0 bottom-0 z-20 flex w-2 cursor-ew-resize items-center justify-center bg-sky-300/25 opacity-75 transition hover:bg-amber-400 hover:text-black hover:opacity-100"
                             >
-                              ✂️ Cut
-                            </button>
-                            {(effectiveVideoSegments.length > 1 || (visualClips.length > 1 && selectedSingleClipIdx === null)) && (
+                              <div className="h-5 w-0.5 rounded-full bg-current" />
+                            </div>
+                          )}
+
+                          <span className="truncate px-0.5">
+                            {visualClips.length > 1 && selectedSingleClipIdx === null
+                              ? `Mix Clip #${((loopIdx + segIdx) % visualClips.length) + 1} (${visualClips[(loopIdx + segIdx) % visualClips.length]?.name || ""
+                              })`
+                              : loopIdx === 0
+                                ? `Part #${segIdx + 1}: ${seg.start.toFixed(1)}s–${seg.end.toFixed(1)}s (${(seg.end - seg.start).toFixed(1)}s)`
+                                : `Loop #${loopIdx + 1} • Part #${segIdx + 1}`}
+                          </span>
+
+                          {/* Inline Quick Split & Delete Controls (Master Segments Only) */}
+                          {isMasterEditable && (
+                            <div className="flex items-center gap-1 shrink-0 z-20 pr-1">
                               <button
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  if (visualClips.length > 1 && selectedSingleClipIdx === null && effectiveVideoSegments.length <= 1) {
-                                    const clipToDrop = (loopIdx + segIdx) % visualClips.length;
-                                    handleRemoveVisualClip(clipToDrop);
+                                  setSelectedVideoSegmentIdx(segIdx);
+                                  if (playheadInsideThisMasterSeg) {
+                                    const cutAt = Number(
+                                      (seg.start + (activePlayhead - startSec) * speed).toFixed(2)
+                                    );
+                                    handleBladeVideoSegmentAtSourceTime(segIdx, cutAt);
                                   } else {
-                                    handleDeleteVideoSegment(segIdx);
+                                    handleBladeVideoSegmentAtSourceTime(
+                                      segIdx,
+                                      Number(((seg.start + seg.end) / 2).toFixed(2))
+                                    );
                                   }
                                 }}
                                 title={
-                                  visualClips.length > 1 && selectedSingleClipIdx === null && effectiveVideoSegments.length <= 1
-                                    ? `Remove Mix Clip #${((loopIdx + segIdx) % visualClips.length) + 1}`
-                                    : `Delete Part #${segIdx + 1}`
+                                  playheadInsideThisMasterSeg
+                                    ? `Split Part #${segIdx + 1} at playhead`
+                                    : `Split Part #${segIdx + 1} in half (or move playhead inside it to cut at playhead)`
                                 }
-                                className="rounded bg-red-600/80 px-1 py-0.5 text-[9px] font-bold text-white hover:bg-red-500"
+                                className="rounded bg-black/65 px-1.5 py-0.5 text-[9px] font-bold text-sky-200 hover:bg-sky-400 hover:text-black"
                               >
-                                🗑️ Del
+                                ✂ Split
                               </button>
-                            )}
-                          </div>
+                              {effectiveVideoSegments.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleDeleteVideoSegment(segIdx);
+                                  }}
+                                  title={`Delete Part #${segIdx + 1} (Del)`}
+                                  className="rounded bg-red-600/85 px-1.5 py-0.5 text-[9px] font-bold text-white hover:bg-red-500"
+                                >
+                                  🗑 Del
+                                </button>
+                              )}
+                            </div>
+                          )}
+
+                          {/* Multi-Clip Mix Remove Button */}
+                          {visualClips.length > 1 && selectedSingleClipIdx === null && loopIdx === 0 && (
+                            <div className="flex items-center gap-1 shrink-0 z-20">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  const clipToDrop = (loopIdx + segIdx) % visualClips.length;
+                                  handleRemoveVisualClip(clipToDrop);
+                                }}
+                                title={`Remove Mix Clip #${((loopIdx + segIdx) % visualClips.length) + 1}`}
+                                className="rounded bg-red-600/85 px-1.5 py-0.5 text-[9px] font-bold text-white hover:bg-red-500"
+                              >
+                                🗑 Del
+                              </button>
+                            </div>
+                          )}
+
+                          {/* Draggable Right Edge Trim Handle (Master Segments) */}
+                          {isMasterEditable && !isVideoBladeMode && (
+                            <div
+                              onPointerDown={(e) => {
+                                e.stopPropagation();
+                                setSelectedVideoSegmentIdx(segIdx);
+                                setDragVideoTrimState({
+                                  segIdx,
+                                  edge: "right",
+                                  startX: e.clientX,
+                                  origStart: seg.start,
+                                  origEnd: seg.end,
+                                  origTotalDur: totalTimelineDuration,
+                                  moved: false,
+                                });
+                              }}
+                              onClick={(e) => e.stopPropagation()}
+                              title="Drag right edge to trim end"
+                              className="absolute right-0 top-0 bottom-0 z-20 flex w-2 cursor-ew-resize items-center justify-center bg-sky-300/25 opacity-75 transition hover:bg-amber-400 hover:text-black hover:opacity-100"
+                            >
+                              <div className="h-5 w-0.5 rounded-full bg-current" />
+                            </div>
+                          )}
                         </div>
                       );
                     });
@@ -8661,8 +9990,11 @@ export default function TikTokLyricsVideoEditor() {
               >
                 <div className="pointer-events-none sticky left-2 z-20 inline-flex items-center gap-1 rounded bg-zinc-900/90 px-2 py-0.5 text-[10px] font-bold text-purple-300 border border-zinc-800">
                   <Music className="h-3 w-3" />
-                  Audio ({fetchedSongDuration ? `${fetchedSongDuration}s` : "30s"}
-                  {appliedAudioStartSec > 0 ? ` @ ${formatMmSs(appliedAudioStartSec)}` : ""})
+                  Audio (
+                  {isEffectiveLinkedAv
+                    ? `${formatTimecode(totalTimelineDuration)} • Linked to Video Cuts`
+                    : `${fetchedSongDuration ? `${fetchedSongDuration}s` : "30s"}${appliedAudioStartSec > 0 ? ` @ ${formatMmSs(appliedAudioStartSec)}` : ""}`}
+                  )
                 </div>
 
                 {/* Audio Fade-In / Fade-Out indicators */}
@@ -8710,24 +10042,38 @@ export default function TikTokLyricsVideoEditor() {
                   })()}
 
                 <div className="absolute inset-x-0 top-2 bottom-2 flex items-center gap-[2px] overflow-hidden rounded-lg border border-purple-500/30 bg-purple-500/10 px-2">
-                  {(waveformBars.length > 0
-                    ? waveformBars
-                    : Array.from({ length: 140 }).map((_, idx) =>
-                      22 + Math.round(Math.abs(Math.sin(idx * 0.45)) * 55)
-                    )
-                  ).map((h, barIdx, arr) => {
-                    const barPct = barIdx / Math.max(arr.length - 1, 1);
-                    const playPct = currentAudioTime / Math.max(totalTimelineDuration, 1);
-                    const played = barPct <= playPct;
-                    return (
-                      <div
-                        key={barIdx}
-                        className={`flex-1 rounded-full transition-colors ${played ? "bg-amber-400/80" : "bg-purple-400/35"
-                          }`}
-                        style={{ height: `${h}%` }}
-                      />
-                    );
-                  })}
+                  {(() => {
+                    const rawBars =
+                      waveformBars.length > 0
+                        ? waveformBars
+                        : Array.from({ length: 140 }).map((_, idx) =>
+                            22 + Math.round(Math.abs(Math.sin(idx * 0.45)) * 55)
+                          );
+                    const totalBars = rawBars.length;
+                    const srcTotalDur = Math.max(1, activeSongDur || baseRawClipDur);
+                    const playPct = currentAudioTime / Math.max(totalTimelineDuration, 0.1);
+                    return rawBars.map((rawH, barIdx) => {
+                      const barPct = barIdx / Math.max(totalBars - 1, 1);
+                      let h = rawH;
+                      if (isEffectiveLinkedAv && waveformBars.length > 0) {
+                        const srcSec = mapTimelineSecToVideoSourceSec(barPct * totalTimelineDuration);
+                        const mappedIdx = Math.min(
+                          totalBars - 1,
+                          Math.max(0, Math.round((srcSec / srcTotalDur) * (totalBars - 1)))
+                        );
+                        h = waveformBars[mappedIdx] ?? rawH;
+                      }
+                      const played = barPct <= playPct;
+                      return (
+                        <div
+                          key={barIdx}
+                          className={`flex-1 rounded-full transition-colors ${played ? "bg-amber-400/80" : "bg-purple-400/35"
+                            }`}
+                          style={{ height: `${h}%` }}
+                        />
+                      );
+                    });
+                  })()}
                 </div>
               </div>
             </div>

@@ -30,6 +30,15 @@ from backend.config import (
     TEMP_DIR,
     TEMP_JOB_TTL_HOURS,
 )
+
+# Detect GPU hardware once on the main thread at startup so `/api/health` is instant
+# and never calls PyTorch from a background thread (all PyTorch AI inference runs in
+# the dedicated main-thread subprocess `backend.services.ai_gpu_worker`).
+from backend.services.hardware_service import get_hardware_summary as _preload_hw_summary
+try:
+    _preload_hw_summary()
+except Exception:
+    pass
 from backend.models import (
     ColorGradePreset,
     FrameLayout,
@@ -69,7 +78,10 @@ from backend.services.media_service import (
 from backend.services.subtitle_service import generate_ass_subtitles
 from backend.services.video_service import (
     cleanup_temp_directory,
+    parse_kept_video_segments,
+    remap_lyrics_to_segments,
     render_aesthetic_lyrics_video,
+    slice_audio_by_segments,
 )
 
 logging.basicConfig(
@@ -199,6 +211,10 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Mount isolated Photo Editor Studio router (`/api/photo-editor/*`)
+from backend.photo_editor import photo_editor_router
+app.include_router(photo_editor_router)
 
 JOBS: Dict[str, JobStatusResponse] = {}
 JOBS_STATE_FILE = TEMP_DIR / "jobs_state.json"
@@ -621,10 +637,17 @@ async def fetch_visual_clip_endpoint(
     video_url: str = Form(...),
     progress_id: str = Form(default=""),
     quality: str = Form(default="best"),
+    include_audio: bool = Form(default=True),
+    language: str = Form(default="si"),
+    song_name: str = Form(default=""),
+    artist_name: str = Form(default=""),
+    manual_lyrics: str = Form(default=""),
 ):
     """
     Download a TikTok / YouTube / direct video URL into temporary cache so the user can
     add remote video clips directly into the Media & Loop studio without manual downloading.
+    When `include_audio=True` (default), also extracts the video's sound track into the song
+    cache, identifies/analyzes the song, and returns time-synced lyrics ready for the timeline.
     """
     clean_url = (video_url or "").strip()
     if not clean_url:
@@ -634,15 +657,26 @@ async def fetch_visual_clip_endpoint(
     safe_pid = Path(progress_id.strip()).name if progress_id.strip() else clip_id
     clip_dir = TEMP_DIR / f"fetched_clip_{clip_id}"
     clip_dir.mkdir(parents=True, exist_ok=True)
+    song_dir: Optional[Path] = None
 
-    def _on_progress(pct: int, msg: str) -> None:
+    def _set_progress(pct: int, msg: str, done: bool = False) -> None:
         _FETCH_CLIP_PROGRESS[safe_pid] = {
             "progress": max(0, min(100, int(pct))),
             "message": msg,
-            "done": False,
+            "done": done,
         }
 
-    _on_progress(3, "Starting video download...")
+    def _on_download_progress(pct: int, msg: str) -> None:
+        if include_audio:
+            mapped = min(56, max(4, int(pct * 0.56)))
+            _set_progress(mapped, msg)
+        else:
+            _set_progress(pct, msg)
+
+    _set_progress(
+        3,
+        "Starting video & sound download..." if include_audio else "Starting video download...",
+    )
 
     try:
         from backend.services.media_service import get_media_duration
@@ -655,7 +689,7 @@ async def fetch_visual_clip_endpoint(
             job_temp_dir=clip_dir,
             prefix="visual",
             audio_only=False,
-            progress_cb=_on_progress,
+            progress_cb=_on_download_progress,
             max_height=max_height,
         )
         if await request.is_disconnected():
@@ -663,12 +697,133 @@ async def fetch_visual_clip_endpoint(
             _FETCH_CLIP_PROGRESS.pop(safe_pid, None)
             raise HTTPException(status_code=499, detail="Video fetching stopped by user.")
 
-        _on_progress(96, "Reading downloaded video metadata...")
+        _set_progress(57 if include_audio else 96, "Reading downloaded video metadata...")
         duration = await get_media_duration(downloaded_path)
         if duration <= 0.2:
             shutil.rmtree(clip_dir, ignore_errors=True)
             _FETCH_CLIP_PROGRESS.pop(safe_pid, None)
             raise HTTPException(status_code=400, detail="Downloaded file has no valid video stream.")
+
+        song_payload: Optional[Dict[str, Any]] = None
+        audio_warning: Optional[str] = None
+
+        if include_audio:
+            song_id = uuid.uuid4().hex[:10]
+            song_dir = SONGS_CACHE_DIR / song_id
+            song_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                _set_progress(60, "Extracting sound track from video...")
+                audio_source_path = downloaded_path
+                try:
+                    m4a_path, song_duration = await extract_audio_from_video(
+                        video_path=audio_source_path,
+                        job_temp_dir=song_dir,
+                        output_format="m4a",
+                    )
+                except Exception as first_audio_exc:
+                    music_url = (meta.get("music_url") or "").strip()
+                    if music_url.startswith(("http://", "https://")):
+                        from backend.config import create_resilient_async_client
+
+                        fallback_audio = song_dir / "fallback_music.mp3"
+                        async with create_resilient_async_client(timeout=20.0) as client:
+                            m_resp = await client.get(
+                                music_url, headers={"Referer": "https://www.tiktok.com/"}
+                            )
+                            if m_resp.status_code == 200 and len(m_resp.content) > 1024:
+                                fallback_audio.write_bytes(m_resp.content)
+                                audio_source_path = fallback_audio
+                                m4a_path, song_duration = await extract_audio_from_video(
+                                    video_path=audio_source_path,
+                                    job_temp_dir=song_dir,
+                                    output_format="m4a",
+                                )
+                            else:
+                                raise first_audio_exc
+                    else:
+                        raise first_audio_exc
+
+                raw_song_path = song_dir / "raw_song.m4a"
+                shutil.copy2(m4a_path, raw_song_path)
+
+                wav_path, _ = await extract_audio_from_video(
+                    video_path=audio_source_path,
+                    job_temp_dir=song_dir,
+                    output_format="wav",
+                    sample_rate=16000,
+                )
+
+                if await request.is_disconnected():
+                    shutil.rmtree(clip_dir, ignore_errors=True)
+                    shutil.rmtree(song_dir, ignore_errors=True)
+                    _FETCH_CLIP_PROGRESS.pop(safe_pid, None)
+                    raise HTTPException(status_code=499, detail="Video fetching stopped by user.")
+
+                _set_progress(68, "Analyzing song, detecting lyrics & syncing captions...")
+                resolved_title = song_name.strip() or (meta.get("title") or "").strip()
+                resolved_artist = artist_name.strip() or (meta.get("artist") or "").strip()
+                alt_title = (meta.get("alt_title") or "").strip()
+
+                lyrics_res = await resolve_synced_lyrics(
+                    audio_path=wav_path,
+                    job_temp_dir=song_dir,
+                    total_duration=song_duration,
+                    song_name=resolved_title,
+                    artist_name=resolved_artist,
+                    manual_lyrics=manual_lyrics,
+                    language=language,
+                    raw_audio_path=raw_song_path,
+                    alt_title=alt_title,
+                )
+
+                if await request.is_disconnected():
+                    shutil.rmtree(clip_dir, ignore_errors=True)
+                    shutil.rmtree(song_dir, ignore_errors=True)
+                    _FETCH_CLIP_PROGRESS.pop(safe_pid, None)
+                    raise HTTPException(status_code=499, detail="Video fetching stopped by user.")
+
+                final_title = lyrics_res.detected_title or resolved_title or "Fetched Song"
+                final_artist = lyrics_res.detected_artist or resolved_artist
+
+                # Prune stale song cache folders when count exceeds 20 (preserve draft_* bundles)
+                try:
+                    cached_dirs = [
+                        d for d in SONGS_CACHE_DIR.iterdir()
+                        if d.is_dir() and d.name != song_id and not d.name.startswith("draft_")
+                    ]
+                    if len(cached_dirs) > 20:
+                        cached_dirs.sort(key=lambda d: d.stat().st_mtime)
+                        for stale_dir in cached_dirs[: len(cached_dirs) - 20]:
+                            shutil.rmtree(stale_dir, ignore_errors=True)
+                except Exception:
+                    pass
+
+                song_payload = {
+                    "song_id": song_id,
+                    "title": final_title,
+                    "artist": final_artist,
+                    "duration": round(song_duration, 2),
+                    "raw_duration": round(song_duration, 2),
+                    "audio_start_sec": 0.0,
+                    "audio_preview_url": f"/api/song-preview/{song_id}",
+                    "fetched_lyrics": lyrics_res.full_lyrics_text
+                    or "\n".join(line.text for line in lyrics_res.lines),
+                    "aligned_lines": [line.model_dump() for line in lyrics_res.lines],
+                    "lyrics_tier": lyrics_res.tier,
+                    "lyrics_source": lyrics_res.lyrics_source,
+                }
+            except HTTPException:
+                raise
+            except Exception as audio_exc:
+                logger.warning(
+                    "Fetched video clip %s successfully, but audio/lyrics analysis failed: %s",
+                    clip_id,
+                    audio_exc,
+                )
+                audio_warning = str(audio_exc)
+                if song_dir and song_dir.exists():
+                    shutil.rmtree(song_dir, ignore_errors=True)
+                song_dir = None
 
         # Prune stale fetched_clip_* folders beyond latest 10
         try:
@@ -683,23 +838,35 @@ async def fetch_visual_clip_endpoint(
         except Exception:
             pass
 
-        _FETCH_CLIP_PROGRESS[safe_pid] = {
-            "progress": 100,
-            "message": "Video downloaded! Loading into studio...",
-            "done": True,
-        }
+        _set_progress(
+            100,
+            (
+                "Video, sound & synced lyrics ready! Loading into studio..."
+                if song_payload
+                else "Video downloaded! Loading into studio..."
+            ),
+            done=True,
+        )
         return {
             "status": "ok",
             "clip_id": clip_id,
             "filename": downloaded_path.name,
-            "title": (meta.get("title") or "").strip() or downloaded_path.stem,
+            "title": (
+                (song_payload or {}).get("title")
+                or (meta.get("title") or "").strip()
+                or downloaded_path.stem
+            ),
             "duration": round(duration, 2),
             "clip_url": f"/api/fetched-clip/{clip_id}",
+            "song": song_payload,
+            "audio_warning": audio_warning,
         }
     except HTTPException:
         raise
     except Exception as exc:
         shutil.rmtree(clip_dir, ignore_errors=True)
+        if song_dir and song_dir.exists():
+            shutil.rmtree(song_dir, ignore_errors=True)
         _FETCH_CLIP_PROGRESS.pop(safe_pid, None)
         raise HTTPException(status_code=400, detail=f"Video fetch failed: {exc}")
 
@@ -1005,6 +1172,58 @@ async def execute_video_pipeline(
                 alt_title=inferred_alt_title,
             )
 
+        # LINKED A/V CUTS: When audio is linked to the main video clip (e.g. fetched from a link
+        # with sound), slice master audio & remap synced lyrics to match the exact kept video cuts
+        # so the exported MP4 matches the user's cut duration (e.g. 0:58 instead of full 2:55)!
+        effective_ass_config = edit_config
+        if edit_config.link_audio_to_video_cuts and len(resolved_visual_clips) == 1:
+            clip_dur_for_link = await get_media_duration(resolved_visual_clips[0])
+            kept_segs = parse_kept_video_segments(
+                edit_config=edit_config,
+                source_duration=min(clip_dur_for_link, total_duration)
+                if clip_dur_for_link > 0 and total_duration > 0
+                else max(clip_dur_for_link, total_duration),
+            )
+            if kept_segs:
+                raw_kept_sum = sum(e - s for s, e in kept_segs)
+                is_actually_cut = (
+                    len(kept_segs) > 1
+                    or kept_segs[0][0] > 0.05
+                    or raw_kept_sum < total_duration - 0.15
+                )
+                if is_actually_cut:
+                    logger.info(
+                        "Linked A/V cuts active: slicing audio & remapping lyrics to %d segment(s) (%.2fs kept, speed=%.2fx)",
+                        len(kept_segs),
+                        raw_kept_sum,
+                        edit_config.clip_speed,
+                    )
+                    linked_audio_path = job_temp_dir / "linked_cut_audio.m4a"
+                    master_audio_path, total_duration = await slice_audio_by_segments(
+                        audio_path=master_audio_path,
+                        segments=kept_segs,
+                        output_path=linked_audio_path,
+                        clip_speed=edit_config.clip_speed,
+                    )
+                    remapped_lines = remap_lyrics_to_segments(
+                        lines=lyrics_result.lines,
+                        segments=kept_segs,
+                        clip_speed=edit_config.clip_speed,
+                        lyrics_offset_sec=edit_config.lyrics_offset_sec,
+                    )
+                    lyrics_result = LyricsResult(
+                        tier=lyrics_result.tier,
+                        lines=remapped_lines,
+                        raw_lrc=lines_to_lrc(remapped_lines),
+                        full_lyrics_text=lyrics_result.full_lyrics_text,
+                        detected_title=lyrics_result.detected_title,
+                        detected_artist=lyrics_result.detected_artist,
+                        lyrics_source=lyrics_result.lyrics_source,
+                    )
+                    effective_ass_config = edit_config.model_copy(
+                        update={"lyrics_offset_sec": 0.0}
+                    )
+
         # STEP C: Subtitle Generation with Custom Font & Per-Word Onset Timings (.ass)
         _update_job(
             job_id,
@@ -1029,13 +1248,13 @@ async def execute_video_pipeline(
             generate_ass_subtitles,
             lines=lyrics_result.lines,
             output_ass_path=ass_path,
-            preset=edit_config.style_preset,
-            frame_layout=edit_config.frame_layout,
-            watermark_text=edit_config.watermark_text,
+            preset=effective_ass_config.style_preset,
+            frame_layout=effective_ass_config.frame_layout,
+            watermark_text=effective_ass_config.watermark_text,
             total_duration=total_duration,
             play_res_x=1080,
             play_res_y=1920,
-            edit_config=edit_config,
+            edit_config=effective_ass_config,
         )
 
         # STEP D: Aesthetic Video Editing & Rendering (FFmpeg)
@@ -1193,6 +1412,7 @@ async def process_video_endpoint(
     clip_trim_start: float = Form(default=0.0),
     clip_trim_end: float = Form(default=0.0),
     clip_segments_json: str = Form(default=""),
+    link_audio_to_video_cuts: bool = Form(default=False),
     loop_mode: LoopMode = Form(default=LoopMode.CROSSFADE),
     video_zoom: float = Form(default=1.0),
     video_pos_x_percent: float = Form(default=50.0),
@@ -1266,6 +1486,7 @@ async def process_video_endpoint(
         clip_trim_start=clip_trim_start,
         clip_trim_end=clip_trim_end,
         clip_segments_json=clip_segments_json,
+        link_audio_to_video_cuts=link_audio_to_video_cuts,
         loop_mode=loop_mode,
         video_zoom=video_zoom,
         video_pos_x_percent=video_pos_x_percent,
@@ -1847,16 +2068,24 @@ async def delete_rendered_video_file(location: str, filename: str):
 @app.get("/api/health")
 async def studio_health_endpoint():
     """Real-time studio diagnostics for the NLE top status bar."""
+    from backend.services.hardware_service import get_hardware_summary
     from backend.services.media_service import get_ffmpeg_binary, get_ffprobe_binary
 
     ffmpeg_bin = get_ffmpeg_binary()
     ffprobe_bin = get_ffprobe_binary()
     custom_fonts = (
-        [f.name for f in FONTS_DIR.iterdir() if f.is_file() and f.suffix.lower() in (".ttf", ".otf")]
+        [
+            f.name
+            for f in FONTS_DIR.iterdir()
+            if f.is_file()
+            and not f.name.startswith(".")
+            and f.suffix.lower() in (".ttf", ".otf")
+        ]
         if FONTS_DIR.exists()
         else []
     )
     rendered_items = await asyncio.to_thread(_list_rendered_videos_sync)
+    hw = await asyncio.to_thread(get_hardware_summary)
     active_jobs = sum(
         1 for j in JOBS.values() if j.stage not in (JobStage.COMPLETED, JobStage.FAILED)
     )
@@ -1871,6 +2100,13 @@ async def studio_health_endpoint():
         "custom_fonts_count": len(custom_fonts),
         "rendered_videos_count": len(rendered_items),
         "active_jobs": active_jobs,
+        "gpu_active": hw["gpu_active"],
+        "gpu_name": hw["gpu_name"],
+        "vram_mb": hw["vram_mb"],
+        "video_encoder": hw["video_encoder"],
+        "video_encoder_mode": hw["video_encoder_mode"],
+        "video_encoder_label": hw["video_encoder_label"],
+        "ai_device": hw["ai_device"],
     }
 
 
