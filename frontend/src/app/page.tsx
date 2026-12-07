@@ -2,6 +2,9 @@
 
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import Link from "next/link";
+import UpdateNotifier from "../components/UpdateNotifier";
+import ComponentsManager from "../components/ComponentsManager";
+import { API_BASE } from "../lib/apiBase";
 import {
   PROJECT_STORAGE_KEY,
   clearPersistedProject,
@@ -44,7 +47,7 @@ import {
   Zap,
 } from "lucide-react";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+// API_BASE resolved dynamically via ../lib/apiBase (supports both dev :3000 and production single-port :8000)
 const STARRED_FONTS_STORAGE_KEY = "tiktok_studio_starred_fonts_v1";
 
 type SongSourceMode = "url" | "upload";
@@ -4939,6 +4942,8 @@ export default function TikTokLyricsVideoEditor() {
                     : "CPU Mode"}
                 </span>
               )}
+              <ComponentsManager />
+              <UpdateNotifier />
               {songName.trim() && (
                 <span className="hidden max-w-[240px] truncate rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-300 md:inline-block">
                   {songName}{artistName.trim() ? ` — ${artistName}` : ""}

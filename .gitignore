@@ -40,6 +40,11 @@ backend/photo_editor/templates/custom/
 *.swo
 *~
 
+# Build Artifacts & Windows Installers
+dist/
+TikTokStudioPro.exe
+desktop/app_icon_256.png
+
 # OS Junk Files (macOS & Windows)
 .DS_Store
 .AppleDouble

@@ -25,6 +25,7 @@ import {
   Wand2,
   ZoomIn,
 } from "lucide-react";
+import { API_BASE } from "../../lib/apiBase";
 import {
   StudioFontEntry,
   VIDEO_EDITOR_STYLE_PRESETS,
@@ -33,7 +34,6 @@ import {
   segmentSinhalaForPreview,
 } from "./sinhalaFontHelper";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
 const SINHALA_STUDIO_STORAGE_KEY = "tk_photo_editor_sinhala_settings_v1";
 
 type AspectRatioKey = "original" | "9:16" | "4:5" | "1:1";

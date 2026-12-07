@@ -1,0 +1,485 @@
+"use client";
+
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { API_BASE } from "../lib/apiBase";
+
+interface ComponentVariant {
+  id: string;
+  label: string;
+  size_mb: number;
+  size_label: string;
+  recommended: boolean;
+  available: boolean;
+  note: string;
+}
+
+interface AIComponentItem {
+  id: string;
+  name: string;
+  short_name: string;
+  category: string;
+  description: string;
+  installed: boolean;
+  installed_detail: string | null;
+  size_mb: number;
+  size_label: string;
+  requires: string[];
+  variants: ComponentVariant[];
+  recommended_variant: string | null;
+}
+
+interface DownloadState {
+  active: boolean;
+  component_id: string | null;
+  variant: string | null;
+  status: string;
+  progress: number;
+  downloaded_mb: number;
+  total_mb: number;
+  speed_mbps: number;
+  step: string;
+  message: string;
+  error: string | null;
+}
+
+interface ComponentsCatalog {
+  components: AIComponentItem[];
+  installed_count: number;
+  total_count: number;
+  missing_count: number;
+  all_installed: boolean;
+  gpu: {
+    present: boolean;
+    name: string | null;
+    vram_mb: number;
+  };
+  download: DownloadState;
+}
+
+const BANNER_DISMISSED_KEY = "tk_ai_models_banner_dismissed_v1";
+
+export default function ComponentsManager() {
+  const [catalog, setCatalog] = useState<ComponentsCatalog | null>(null);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [bannerDismissed, setBannerDismissed] = useState(true);
+  const [selectedVariant, setSelectedVariant] = useState<string>("cpu");
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const fetchCatalog = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/components`, { cache: "no-store" });
+      if (!res.ok) return;
+      const data: ComponentsCatalog = await res.json();
+      setCatalog(data);
+      const runtime = data.components.find((c) => c.id === "ai_runtime");
+      if (runtime?.recommended_variant) {
+        setSelectedVariant((prev) =>
+          prev === "cpu" || prev === "cuda" ? prev : runtime.recommended_variant || "cpu"
+        );
+      }
+    } catch {
+      // Ignore while backend is starting
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      const dismissed = sessionStorage.getItem(BANNER_DISMISSED_KEY) === "1";
+      setBannerDismissed(dismissed);
+    } catch {
+      setBannerDismissed(false);
+    }
+    fetchCatalog();
+  }, [fetchCatalog]);
+
+  // Sync default variant when catalog loads for the first time
+  const initializedVariantRef = useRef(false);
+  useEffect(() => {
+    if (!initializedVariantRef.current && catalog) {
+      const runtime = catalog.components.find((c) => c.id === "ai_runtime");
+      if (runtime?.recommended_variant) {
+        setSelectedVariant(runtime.recommended_variant);
+      }
+      initializedVariantRef.current = true;
+    }
+  }, [catalog]);
+
+  // Poll while a download is active
+  useEffect(() => {
+    if (catalog?.download?.active) {
+      if (!pollRef.current) {
+        pollRef.current = setInterval(() => {
+          fetchCatalog();
+        }, 700);
+      }
+    } else if (pollRef.current) {
+      clearInterval(pollRef.current);
+      pollRef.current = null;
+    }
+    return () => {
+      if (pollRef.current) {
+        clearInterval(pollRef.current);
+        pollRef.current = null;
+      }
+    };
+  }, [catalog?.download?.active, fetchCatalog]);
+
+  const handleConfirmDownload = async (item: AIComponentItem) => {
+    setActionError(null);
+    setConfirmingId(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/components/${item.id}/download`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          confirmed: true,
+          variant: item.id === "ai_runtime" ? selectedVariant : undefined,
+        }),
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setActionError(payload.detail || "Could not start download.");
+        return;
+      }
+      await fetchCatalog();
+    } catch {
+      setActionError("Could not connect to backend server.");
+    }
+  };
+
+  const handleCancelDownload = async () => {
+    setActionError(null);
+    try {
+      await fetch(`${API_BASE}/api/components/cancel`, { method: "POST" });
+      await fetchCatalog();
+    } catch {
+      // Ignore
+    }
+  };
+
+  const dismissBanner = () => {
+    setBannerDismissed(true);
+    try {
+      sessionStorage.setItem(BANNER_DISMISSED_KEY, "1");
+    } catch {
+      // Ignore
+    }
+  };
+
+  const dl = catalog?.download;
+  const isDownloading = Boolean(dl?.active);
+  const allInstalled = Boolean(catalog?.all_installed);
+  const installedCount = catalog?.installed_count ?? 0;
+  const totalCount = catalog?.total_count ?? 3;
+  const showMissingBanner =
+    Boolean(catalog) && !allInstalled && !bannerDismissed && !modalOpen;
+
+  const getEffectiveSizeLabel = (item: AIComponentItem) => {
+    if (item.id === "ai_runtime" && item.variants.length > 0) {
+      const chosen = item.variants.find((v) => v.id === selectedVariant) || item.variants[0];
+      return chosen.size_label;
+    }
+    return item.size_label;
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => {
+          setModalOpen(true);
+          fetchCatalog();
+        }}
+        title={
+          isDownloading
+            ? `Downloading AI component (${dl?.progress ?? 0}%)`
+            : allInstalled
+            ? "All optional AI components are installed locally"
+            : "Optional AI models available — click to inspect sizes and download with permission"
+        }
+        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-bold transition ${
+          isDownloading
+            ? "border-cyan-400/70 bg-cyan-500/20 text-cyan-200 animate-pulse"
+            : allInstalled
+            ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
+            : "border-amber-400/70 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
+        }`}
+      >
+        <span
+          className={`h-1.5 w-1.5 rounded-full ${
+            isDownloading
+              ? "bg-cyan-300"
+              : allInstalled
+              ? "bg-emerald-400"
+              : "bg-amber-400"
+          }`}
+        />
+        {isDownloading
+          ? `Downloading ${dl?.progress ?? 0}%`
+          : allInstalled
+          ? `AI Models (${installedCount}/${totalCount})`
+          : `AI Models (${installedCount}/${totalCount})`}
+      </button>
+
+      {/* Non-intrusive first-launch notice when optional AI models are missing (never auto-downloads) */}
+      {showMissingBanner && (
+        <div className="fixed bottom-4 right-4 z-[90] max-w-sm rounded-2xl border border-amber-500/40 bg-zinc-950/95 p-4 shadow-2xl backdrop-blur">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="text-xs font-extrabold text-amber-300">
+                Optional AI Models Available
+              </div>
+              <p className="mt-1 text-[11px] leading-relaxed text-zinc-300">
+                {catalog?.missing_count} optional AI component
+                {catalog?.missing_count === 1 ? " is" : "s are"} not downloaded yet.
+                Nothing downloads automatically — you decide when to use your data.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={dismissBanner}
+              className="rounded-md px-1.5 py-0.5 text-xs text-zinc-400 hover:bg-zinc-800 hover:text-white"
+              aria-label="Dismiss"
+            >
+              ✕
+            </button>
+          </div>
+          <div className="mt-3 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                dismissBanner();
+                setModalOpen(true);
+              }}
+              className="rounded-lg bg-amber-500 px-3 py-1.5 text-[11px] font-bold text-zinc-950 transition hover:bg-amber-400"
+            >
+              View Downloads
+            </button>
+            <button
+              type="button"
+              onClick={dismissBanner}
+              className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-[11px] font-semibold text-zinc-300 transition hover:bg-zinc-800"
+            >
+              Skip for Now
+            </button>
+          </div>
+        </div>
+      )}
+
+      {modalOpen && (
+        <div
+          className="fixed inset-0 z-[105] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          onClick={() => setModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-xl rounded-2xl border border-zinc-700/80 bg-zinc-900 p-5 text-zinc-100 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="flex items-start justify-between gap-3 border-b border-zinc-800 pb-3">
+              <div>
+                <h2 className="text-base font-extrabold tracking-tight text-white">
+                  AI Engine &amp; Optional Downloads
+                </h2>
+                <p className="mt-0.5 text-xs text-zinc-400">
+                  Manual permission required — nothing downloads automatically in the background.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalOpen(false)}
+                className="rounded-lg border border-zinc-700 px-2.5 py-1 text-xs font-semibold text-zinc-300 hover:bg-zinc-800"
+              >
+                Close
+              </button>
+            </div>
+
+            {/* Data-Safety Info Bar */}
+            <div className="mt-3 rounded-xl border border-cyan-500/25 bg-cyan-500/10 px-3 py-2 text-[11px] text-cyan-200">
+              Video editing, timeline cutting, Sinhala fonts, manual lyrics, FFmpeg export, and
+              Photo Editor all work offline without these optional AI packs.
+            </div>
+
+            {/* Active Download Progress Banner */}
+            {dl && (dl.active || dl.status === "error" || dl.status === "cancelled" || dl.status === "completed") && dl.component_id && (
+              <div
+                className={`mt-3 rounded-xl border p-3 ${
+                  dl.status === "error"
+                    ? "border-rose-500/40 bg-rose-500/10"
+                    : dl.status === "completed"
+                    ? "border-emerald-500/40 bg-emerald-500/10"
+                    : dl.status === "cancelled"
+                    ? "border-zinc-700 bg-zinc-950"
+                    : "border-cyan-500/40 bg-cyan-500/10"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 text-xs font-bold">
+                  <span className="text-white">{dl.step || "Download Status"}</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-cyan-300">{dl.progress}%</span>
+                    {dl.active && (
+                      <button
+                        type="button"
+                        onClick={handleCancelDownload}
+                        className="rounded-md border border-rose-500/50 bg-rose-500/20 px-2 py-0.5 text-[10px] font-bold text-rose-200 hover:bg-rose-500/35"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-zinc-800">
+                  <div
+                    className={`h-full transition-all duration-300 ${
+                      dl.status === "error"
+                        ? "bg-rose-500"
+                        : dl.status === "completed"
+                        ? "bg-emerald-500"
+                        : "bg-cyan-400"
+                    }`}
+                    style={{ width: `${Math.max(2, dl.progress)}%` }}
+                  />
+                </div>
+                <div className="mt-1.5 text-[11px] text-zinc-300">{dl.message}</div>
+                {dl.error && (
+                  <div className="mt-1 text-[11px] font-medium text-rose-300">{dl.error}</div>
+                )}
+              </div>
+            )}
+
+            {actionError && (
+              <div className="mt-3 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                {actionError}
+              </div>
+            )}
+
+            {/* Components List */}
+            <div className="mt-4 max-h-[55vh] space-y-3 overflow-y-auto pr-1">
+              {(catalog?.components || []).map((item) => {
+                const isThisDownloading = isDownloading && dl?.component_id === item.id;
+                const missingDeps = item.requires.filter(
+                  (depId) => !catalog?.components.find((c) => c.id === depId)?.installed
+                );
+                const isConfirming = confirmingId === item.id;
+                const sizeLabel = getEffectiveSizeLabel(item);
+
+                return (
+                  <div
+                    key={item.id}
+                    className="rounded-xl border border-zinc-800 bg-zinc-950/90 p-3.5"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-xs font-extrabold text-white">{item.name}</h3>
+                          {item.installed ? (
+                            <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                              Installed
+                            </span>
+                          ) : (
+                            <span className="rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                              Not Downloaded · {sizeLabel}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 text-[11px] leading-relaxed text-zinc-400">
+                          {item.description}
+                        </p>
+                        {item.installed_detail && (
+                          <div className="mt-1 text-[11px] font-semibold text-emerald-300/90">
+                            {item.installed_detail}
+                          </div>
+                        )}
+                      </div>
+
+                      {!item.installed && !isConfirming && (
+                        <button
+                          type="button"
+                          disabled={isDownloading || missingDeps.length > 0}
+                          onClick={() => {
+                            setActionError(null);
+                            setConfirmingId(item.id);
+                          }}
+                          className="shrink-0 rounded-lg bg-amber-500 px-3 py-1.5 text-[11px] font-extrabold text-zinc-950 transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          {isThisDownloading ? "Downloading..." : `Download (${sizeLabel})`}
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Variant selector for PyTorch AI Engine (GPU CUDA vs Data-Saver CPU) */}
+                    {!item.installed && item.variants.length > 0 && (
+                      <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {item.variants.map((v) => {
+                          const active = selectedVariant === v.id;
+                          return (
+                            <button
+                              key={v.id}
+                              type="button"
+                              disabled={!v.available || isDownloading}
+                              onClick={() => setSelectedVariant(v.id)}
+                              className={`rounded-lg border p-2 text-left transition ${
+                                active
+                                  ? "border-cyan-400/70 bg-cyan-500/15 text-white"
+                                  : "border-zinc-800 bg-zinc-900/70 text-zinc-300 hover:border-zinc-700"
+                              } disabled:cursor-not-allowed disabled:opacity-40`}
+                            >
+                              <div className="flex items-center justify-between gap-1 text-[11px] font-bold">
+                                <span>{v.label}</span>
+                                <span className="text-amber-300">{v.size_label}</span>
+                              </div>
+                              <div className="mt-0.5 text-[10px] text-zinc-400">{v.note}</div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Dependency hint */}
+                    {!item.installed && missingDeps.length > 0 && (
+                      <div className="mt-2 text-[10px] font-medium text-amber-300/90">
+                        Download the AI Compute Engine above first to enable this model.
+                      </div>
+                    )}
+
+                    {/* Explicit User Permission Prompt before starting download */}
+                    {isConfirming && !item.installed && (
+                      <div className="mt-3 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3">
+                        <div className="text-xs font-extrabold text-amber-200">
+                          Permission Required Before Download
+                        </div>
+                        <p className="mt-1 text-[11px] text-zinc-200">
+                          This will download <strong className="text-white">{sizeLabel}</strong>{" "}
+                          using your internet connection. Once downloaded, it is saved locally for
+                          offline use. Do you want to allow this download now?
+                        </p>
+                        <div className="mt-2.5 flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleConfirmDownload(item)}
+                            className="rounded-lg bg-emerald-500 px-3 py-1.5 text-[11px] font-extrabold text-zinc-950 transition hover:bg-emerald-400"
+                          >
+                            Allow &amp; Download ({sizeLabel})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmingId(null)}
+                            className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-[11px] font-semibold text-zinc-300 transition hover:bg-zinc-800"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

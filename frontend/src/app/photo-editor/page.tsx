@@ -2,6 +2,9 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import UpdateNotifier from "../../components/UpdateNotifier";
+import ComponentsManager from "../../components/ComponentsManager";
+import { API_BASE } from "../../lib/apiBase";
 import SinhalaTextStudio from "./SinhalaTextStudio";
 import {
   ArrowLeft,
@@ -27,7 +30,6 @@ import {
   ZoomIn,
 } from "lucide-react";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
 const PHOTO_OVERLAY_STORAGE_KEY = "tk_photo_editor_overlay_settings_v1";
 
 type ActiveLayerId = "photo1" | "photo2" | "logo";
@@ -1429,6 +1431,8 @@ export default function PhotoEditorPage() {
               <h1 className="text-sm font-extrabold tracking-tight text-white sm:text-base">
                 The_Black Hart <span className="text-amber-400">Photo Editor Pro</span>
               </h1>
+              <ComponentsManager />
+              <UpdateNotifier />
               {/* Studio Mode Switcher: 2-Photo Overlay vs Single Photo + Sinhala Text */}
               <div className="inline-flex rounded-xl border border-zinc-700/80 bg-zinc-950 p-0.5">
                 <button

@@ -2070,6 +2070,7 @@ async def studio_health_endpoint():
     """Real-time studio diagnostics for the NLE top status bar."""
     from backend.services.hardware_service import get_hardware_summary
     from backend.services.media_service import get_ffmpeg_binary, get_ffprobe_binary
+    from backend.services.update_service import get_local_version
 
     ffmpeg_bin = get_ffmpeg_binary()
     ffprobe_bin = get_ffprobe_binary()
@@ -2091,7 +2092,7 @@ async def studio_health_endpoint():
     )
     return {
         "status": "ok",
-        "version": "3.0.0",
+        "version": get_local_version(),
         "platform": sys.platform,
         "engine": "FFmpeg + libass HarfBuzz",
         "color_pipeline": "BT.709 / Full-Range Canvas Parity",
@@ -2108,6 +2109,127 @@ async def studio_health_endpoint():
         "video_encoder_label": hw["video_encoder_label"],
         "ai_device": hw["ai_device"],
     }
+
+
+@app.get("/api/updates/check")
+async def check_updates_endpoint(force: bool = False):
+    """Check GitHub Releases / Tags for a newer version of the studio."""
+    from backend.services.update_service import check_for_updates
+
+    return await check_for_updates(force=force)
+
+
+@app.post("/api/updates/apply")
+async def apply_update_endpoint():
+    """Start one-click self-update (git pull + rebuild production UI)."""
+    from backend.services.update_service import trigger_auto_update
+
+    try:
+        return await trigger_auto_update()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/updates/status")
+async def update_status_endpoint():
+    """Poll live progress of an active one-click self-update."""
+    from backend.services.update_service import get_update_status
+
+    return get_update_status()
+
+
+@app.get("/api/components")
+async def list_components_endpoint():
+    """List all optional downloadable AI runtimes/models with local status and exact sizes."""
+    from backend.services.components_service import get_components_catalog
+
+    return await asyncio.to_thread(get_components_catalog)
+
+
+@app.get("/api/components/status")
+async def component_download_status_endpoint():
+    """Poll live download progress for optional AI components."""
+    from backend.services.components_service import get_download_status
+
+    return get_download_status()
+
+
+@app.post("/api/components/{component_id}/download")
+async def download_component_endpoint(component_id: str, request: Request):
+    """
+    Download an optional AI component ONLY after explicit user permission (`confirmed: true`).
+    Never runs silently in the background.
+    """
+    from backend.services.components_service import start_component_download
+
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+
+    confirmed = bool(body.get("confirmed", False))
+    variant = body.get("variant")
+    if not confirmed:
+        raise HTTPException(
+            status_code=400,
+            detail="Explicit user permission (confirmed=true) is required before starting any download.",
+        )
+    try:
+        return start_component_download(component_id=component_id, confirmed=True, variant=variant)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/api/components/cancel")
+async def cancel_component_download_endpoint():
+    """Immediately cancel an active optional component download."""
+    from backend.services.components_service import cancel_active_download
+
+    return cancel_active_download()
+
+
+# ==============================================================================
+# PRODUCTION SINGLE-PORT STATIC FRONTEND SERVING (`frontend/out`)
+# When `npm run build` has exported the production UI to `frontend/out`, FastAPI
+# serves both the API (`/api/*`) and the full Studio UI on port 8000 directly!
+# ==============================================================================
+_FRONTEND_OUT_DIR = (Path(__file__).resolve().parent.parent / "frontend" / "out").resolve()
+if (_FRONTEND_OUT_DIR / "index.html").exists():
+    from fastapi.staticfiles import StaticFiles
+
+    _next_static_dir = _FRONTEND_OUT_DIR / "_next"
+    if _next_static_dir.exists():
+        app.mount("/_next", StaticFiles(directory=str(_next_static_dir)), name="next_static")
+
+    @app.get("/", include_in_schema=False)
+    async def serve_prod_home():
+        return FileResponse(str(_FRONTEND_OUT_DIR / "index.html"))
+
+    @app.get("/photo-editor", include_in_schema=False)
+    @app.get("/photo-editor/", include_in_schema=False)
+    async def serve_prod_photo_editor():
+        for cand in (
+            _FRONTEND_OUT_DIR / "photo-editor" / "index.html",
+            _FRONTEND_OUT_DIR / "photo-editor.html",
+        ):
+            if cand.exists():
+                return FileResponse(str(cand))
+        return FileResponse(str(_FRONTEND_OUT_DIR / "index.html"))
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def serve_prod_static_fallback(full_path: str):
+        if full_path.startswith("api/") or full_path == "api":
+            raise HTTPException(status_code=404, detail="API endpoint not found.")
+        candidate = (_FRONTEND_OUT_DIR / full_path).resolve()
+        if str(candidate).startswith(str(_FRONTEND_OUT_DIR)):
+            if candidate.is_file():
+                return FileResponse(str(candidate))
+            idx = candidate / "index.html"
+            if idx.is_file():
+                return FileResponse(str(idx))
+        raise HTTPException(status_code=404, detail="Page not found.")
 
 
 if __name__ == "__main__":

@@ -54,6 +54,12 @@ def _terminate_worker_unlocked() -> None:
 atexit.register(_terminate_worker_unlocked)
 
 
+def reset_ai_worker() -> None:
+    """Terminate the persistent AI worker so newly downloaded models/runtimes are picked up."""
+    with _CLIENT_LOCK:
+        _terminate_worker_unlocked()
+
+
 def _ensure_worker_unlocked() -> subprocess.Popen:
     global _WORKER_PROC
     if _WORKER_PROC is not None and _WORKER_PROC.poll() is None:
@@ -134,7 +140,21 @@ def run_demucs_in_worker(src_path: Path, out_wav_path: Path) -> Tuple[bool, str,
     """
     Run Demucs (`htdemucs`) neural vocal isolation on the worker's main thread (GPU if available,
     auto-fallback to CPU). Returns `(ok, device_used, elapsed_sec, error_msg)`.
+    NEVER silently downloads models without user permission.
     """
+    try:
+        from backend.services.components_service import (
+            is_ai_runtime_installed,
+            is_demucs_model_installed,
+        )
+
+        if not is_ai_runtime_installed()["installed"]:
+            return False, "cpu", 0.0, "AI Engine not downloaded yet (open AI Models to download)"
+        if not is_demucs_model_installed()["installed"]:
+            return False, "cpu", 0.0, "Demucs vocal model not downloaded yet (open AI Models to download)"
+    except Exception:
+        pass
+
     resp = _call_worker(
         {
             "op": "demucs",
@@ -166,7 +186,29 @@ def run_mms_align_in_worker(
     """
     Run Meta `MMS_FA` acoustic emission + CTC forced alignment on the worker's main thread
     (GPU if available, auto-fallback to CPU).
+    NEVER silently downloads models without user permission.
     """
+    try:
+        from backend.services.components_service import (
+            is_ai_runtime_installed,
+            is_mms_fa_model_installed,
+        )
+
+        if not is_ai_runtime_installed()["installed"]:
+            return {
+                "ok": False,
+                "not_installed": True,
+                "error": "AI Engine not downloaded yet (open AI Models to download)",
+            }
+        if not is_mms_fa_model_installed()["installed"]:
+            return {
+                "ok": False,
+                "not_installed": True,
+                "error": "Meta MMS model not downloaded yet (open AI Models to download)",
+            }
+    except Exception:
+        pass
+
     return _call_worker(
         {
             "op": "mms_align",
