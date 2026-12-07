@@ -11,25 +11,40 @@ __pycache__/
 *.py[cod]
 *$py.class
 *.egg-info/
+.pytest_cache/
+.mypy_cache/
 
-# Node / Next.js
+# Node / Next.js / TypeScript Build Caches
 node_modules/
 frontend/node_modules/
 frontend/.next/
 frontend/out/
 frontend/build/
 .next/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
 
-# Runtime Temp, Caches & Rendered Outputs
+# Runtime Temp, Caches, Generated Assets & Rendered Outputs
 temp/
 outputs/
 *.log
-*.tsbuildinfo
 backend/photo_editor/templates/builtin/
 backend/photo_editor/templates/custom/
 
-# OS Files
+# IDE & Editor Settings
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS Junk Files (macOS & Windows)
 .DS_Store
+.AppleDouble
+.LSOverride
 ._*
 Thumbs.db
+ehthumbs.db
 desktop.ini
