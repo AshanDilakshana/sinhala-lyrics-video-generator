@@ -24,8 +24,12 @@ frontend/build/
 temp/
 outputs/
 *.log
+*.tsbuildinfo
+backend/photo_editor/templates/builtin/
+backend/photo_editor/templates/custom/
 
 # OS Files
 .DS_Store
+._*
 Thumbs.db
 desktop.ini

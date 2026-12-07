@@ -441,6 +441,11 @@ async def _fetch_tiktok_via_api_fallback(
                 "artist": artist,
                 "duration": duration,
                 "webpage_url": tiktok_url,
+                "music_url": (
+                    f"https://www.tikwm.com{music_url}"
+                    if isinstance(music_url, str) and music_url.startswith("/")
+                    else (music_url or "")
+                ),
             }
     except Exception as exc:
         logger.warning("TikTok API fallback failed: %s", exc)
@@ -614,14 +619,14 @@ async def download_media_from_url(
         fmt_selector = "bestaudio[ext=m4a]/bestaudio/best[ext=mp4]/best"
     elif max_height and max_height > 0:
         fmt_selector = (
-            f"best[height<={max_height}][ext=mp4]/"
             f"bestvideo[height<={max_height}][ext=mp4]+bestaudio[ext=m4a]/"
+            f"best[height<={max_height}][ext=mp4]/"
             f"bestvideo[height<={max_height}]+bestaudio/"
             f"best[height<={max_height}]/"
             f"best[ext=mp4]/best"
         )
     else:
-        fmt_selector = "best[ext=mp4]/bestvideo[ext=mp4]+bestaudio[ext=m4a]/best"
+        fmt_selector = "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best"
 
     def _ydl_progress_hook(d: Dict[str, Any]) -> None:
         if not progress_cb:
@@ -654,6 +659,8 @@ async def download_media_from_url(
         "retries": 3,
         "progress_hooks": [_ydl_progress_hook],
     }
+    if not audio_only:
+        ydl_opts["merge_output_format"] = "mp4"
     if ffmpeg_bin and ffmpeg_bin != "ffmpeg":
         ydl_opts["ffmpeg_location"] = ffmpeg_bin
 

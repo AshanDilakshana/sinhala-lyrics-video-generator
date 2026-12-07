@@ -482,19 +482,82 @@ _FM_VOWEL_SIGNS = {
     "\u0dda", "\u0ddb", "\u0ddc", "\u0ddd", "\u0dde",
 }
 
+# Consonants taking downward curved paapilla '=' (ු) / '+' (ූ) instead of left-hook 'q' / 'Q'
+_FM_CURVED_PAAPILLA_CONSONANTS = {
+    "\u0d9a",  # ක
+    "\u0d9c",  # ග
+    "\u0d9d",  # ඝ
+    "\u0d9f",  # ඟ
+    "\u0dad",  # ත
+    "\u0db1",  # න
+    "\u0db7",  # භ
+    "\u0dc1",  # ශ
+    "\u0dc3",  # ස
+    "\u0dc4",  # හ
+    "\u0dc6",  # ෆ
+}
+
+# Precomposed halant (්) glyphs for curved-top consonants in standard FM-Abhaya
+# Also used with kombuwa ('f' + halant glyph) for C + ේ (e.g. මේ, වේ, බේ, ටේ, ඩේ, රේ)
+_FM_HALANT_LIGATURES: Dict[str, int] = {
+    "\u0d9b": 0xC4,  # ඛ්
+    "\u0da0": 0xC9,  # ච්
+    "\u0da1": 0xFD,  # ඡ්
+    "\u0da2": 0xCA,  # ජ්
+    "\u0da7": 0xDC,  # ට්
+    "\u0da9": 0xE2,  # ඩ්
+    "\u0dac": 0xE5,  # ඬ්
+    "\u0db0": 0xE8,  # ධ්
+    "\u0db6": 0xEC,  # බ්
+    "\u0db8": 0xEF,  # ම්
+    "\u0db9": 0xF2,  # ඹ්
+    "\u0dbb": 0xBE,  # ර්
+    "\u0dc0": 0xF5,  # ව්
+}
+
+# Standard FM-Abhaya / Wijesekara precomposed ispili (ි/ී) & paapilla (ු/ූ) ligatures
 _FM_PRECOMPOSED_LIGATURES: Dict[Tuple[str, str], int] = {
-    ("\u0d9a", "\u0dd2"): 0xA2,  # කි
-    ("\u0d9a", "\u0dd3"): 0xA3,  # කී
+    # Keti ispilla (ි)
+    ("\u0d9b", "\u0dd2"): 0xC5,  # ඛි
+    ("\u0da0", "\u0dd2"): 0xD1,  # චි
+    ("\u0da1", "\u0dd2"): 0xFE,  # ඡි
+    ("\u0da2", "\u0dd2"): 0xF0,  # ජි
+    ("\u0da7", "\u0dd2"): 0xE1,  # ටි
+    ("\u0da8", "\u0dd2"): 0xC0,  # ඨි
+    ("\u0da9", "\u0dd2"): 0xE4,  # ඩි
+    ("\u0daa", "\u0dd2"): 0xCE,  # ඪි
+    ("\u0daf", "\u0dd2"): 0xC8,  # දි
+    ("\u0db0", "\u0dd2"): 0xEA,  # ධි
+    ("\u0db6", "\u0dd2"): 0xED,  # බි
+    ("\u0db8", "\u0dd2"): 0xF1,  # මි
+    ("\u0db9", "\u0dd2"): 0xF4,  # ඹි
+    ("\u0dbb", "\u0dd2"): 0xDF,  # රි
+    ("\u0dc0", "\u0dd2"): 0xFA,  # වි
+    # Diga ispilla (ී)
+    ("\u0d9b", "\u0dd3"): 0xC7,  # ඛී
+    ("\u0da0", "\u0dd3"): 0xD6,  # චී
+    ("\u0da1", "\u0dd3"): 0xC2,  # ඡී
+    ("\u0da2", "\u0dd3"): 0xD4,  # ජී
+    ("\u0da7", "\u0dd3"): 0xE0,  # ටී
+    ("\u0da8", "\u0dd3"): 0xC1,  # ඨී
+    ("\u0da9", "\u0dd3"): 0xE3,  # ඩී
+    ("\u0daa", "\u0dd3"): 0xD0,  # ඪී
+    ("\u0daf", "\u0dd3"): 0xA7,  # දී
+    ("\u0db0", "\u0dd3"): 0xEB,  # ධී
+    ("\u0db6", "\u0dd3"): 0xEE,  # බී
+    ("\u0db8", "\u0dd3"): 0xF3,  # මී
+    ("\u0db9", "\u0dd3"): 0xF6,  # ඹී
+    ("\u0dbb", "\u0dd3"): 0xCD,  # රී
+    ("\u0dc0", "\u0dd3"): 0xF9,  # වී
+    # Keti & Diga paapilla (ු / ූ)
+    ("\u0daf", "\u0dd4"): 0xFF,  # දු
+    ("\u0daf", "\u0dd6"): 0xA5,  # දූ
+    ("\u0db3", "\u0dd4"): 0xF7,  # ඳු
+    ("\u0db3", "\u0dd6"): 0xAA,  # ඳූ
     ("\u0dbb", "\u0dd4"): 0x2F,  # රු
     ("\u0dbb", "\u0dd6"): 0x3F,  # රූ
     ("\u0dc5", "\u0dd4"): 0xA8,  # ළු
-    ("\u0daf", "\u0dd4"): 0xF8,  # දු
-    ("\u0daf", "\u0dd6"): 0xDE,  # දූ
-    ("\u0db8", "\u0dd2"): 0xC7,  # මි
-    ("\u0db8", "\u0dd3"): 0xDA,  # මී
-    ("\u0dc0", "\u0dd2"): 0xC9,  # වි
-    ("\u0dc0", "\u0dd3"): 0xCA,  # වී
-    ("\u0db3", "\u0dd4"): 0x5C,  # ඳු
+    ("\u0dc5", "\u0dd6"): 0xC6,  # ළූ
 }
 
 
@@ -503,7 +566,7 @@ def unicode_to_wijesekara_fm(
 ) -> str:
     """
     Convert Sinhala Unicode text (`U+0D80..U+0DFF`) into Wijesekara / FM-Abhaya ASCII
-    encoding (used by FM-*, DL-*, Tharu Digital, ams*, and Wijesekara TTF fonts).
+    encoding (used by FM-*, DL-*, Tharu Digital, ams*, Aloka, Mihiravi, SINHA TTF fonts).
     Pure ASCII/English strings pass through unchanged so pre-typed FM text also works.
     """
     if not text or not any("\u0d80" <= ch <= "\u0dff" for ch in text):
@@ -555,6 +618,7 @@ def unicode_to_wijesekara_fm(
                 base = "v"
 
             # Conjunct: ක + ් + ZWJ + ෂ -> ක්‍ෂ
+            is_ksha = False
             if (
                 ch == "\u0d9a"
                 and i + 3 < n
@@ -564,6 +628,7 @@ def unicode_to_wijesekara_fm(
                 and has(0xCB)
             ):
                 base = "\xcb"
+                is_ksha = True
                 i += 3
 
             # Medial yansaya (්‍ය) or rakaransaya (්‍ර)
@@ -578,55 +643,85 @@ def unicode_to_wijesekara_fm(
                     i += 3
 
             sign = text[i + 1] if i + 1 < n else ""
-            prefix = "`" if repha else ""
+            repha_mark = "`" if repha else ""
+            use_curved_u = (
+                (is_ksha or ch in _FM_CURVED_PAAPILLA_CONSONANTS)
+                and medial == ""
+            )
 
             if sign == "\u0dca":  # halant ්
-                out.append(prefix + base + medial + "a")
+                if (
+                    not is_ksha
+                    and medial != "H"
+                    and ch in _FM_HALANT_LIGATURES
+                    and has(_FM_HALANT_LIGATURES[ch])
+                ):
+                    out.append(chr(_FM_HALANT_LIGATURES[ch]) + medial + repha_mark)
+                else:
+                    out.append(base + medial + "a" + repha_mark)
                 i += 2
                 continue
 
             if sign not in _FM_VOWEL_SIGNS:
-                out.append(prefix + base + medial)
+                out.append(base + medial + repha_mark)
                 i += 1
                 continue
 
-            if not medial and (ch, sign) in _FM_PRECOMPOSED_LIGATURES:
-                lig_cp = _FM_PRECOMPOSED_LIGATURES[(ch, sign)]
-                if has(lig_cp):
-                    out.append(prefix + chr(lig_cp))
+            if not is_ksha and medial != "H" and (ch, sign) in _FM_PRECOMPOSED_LIGATURES:
+                if medial == "" or sign in ("\u0dd2", "\u0dd3"):
+                    lig_cp = _FM_PRECOMPOSED_LIGATURES[(ch, sign)]
+                    if has(lig_cp):
+                        out.append(chr(lig_cp) + medial + repha_mark)
+                        i += 2
+                        continue
+                # Fallback for ඳු -> 0x5C when 0xF7 is absent, or දු -> 0xF8 when 0xFF is absent
+                if medial == "" and (ch, sign) == ("\u0db3", "\u0dd4") and has(0x5C):
+                    out.append("\\" + repha_mark)
+                    i += 2
+                    continue
+                if medial == "" and (ch, sign) == ("\u0daf", "\u0dd4") and has(0xF8):
+                    out.append(chr(0xF8) + repha_mark)
                     i += 2
                     continue
 
             if sign == "\u0dcf":      # ා
-                out.append(prefix + base + medial + "d")
+                out.append(base + medial + repha_mark + "d")
             elif sign == "\u0dd0":    # ැ
-                out.append(prefix + base + medial + "e")
+                out.append(base + medial + repha_mark + "e")
             elif sign == "\u0dd1":    # ෑ
-                out.append(prefix + base + medial + "E")
+                out.append(base + medial + repha_mark + "E")
             elif sign == "\u0dd2":    # ි
-                out.append(prefix + base + medial + "s")
+                out.append(base + medial + "s" + repha_mark)
             elif sign == "\u0dd3":    # ී
-                out.append(prefix + base + medial + "S")
+                out.append(base + medial + "S" + repha_mark)
             elif sign == "\u0dd4":    # ු
-                out.append(prefix + base + medial + "q")
+                out.append(base + medial + ("=" if use_curved_u else "q") + repha_mark)
             elif sign == "\u0dd6":    # ූ
-                out.append(prefix + base + medial + "Q")
+                out.append(base + medial + ("+" if use_curved_u else "Q") + repha_mark)
             elif sign == "\u0dd8":    # ෘ
-                out.append(prefix + base + medial + "D")
+                out.append(base + medial + repha_mark + "D")
             elif sign == "\u0df2":    # ෲ
-                out.append(prefix + base + medial + "DD")
+                out.append(base + medial + repha_mark + "DD")
             elif sign == "\u0dd9":    # ෙ
-                out.append("f" + prefix + base + medial)
+                out.append("f" + base + medial + repha_mark)
             elif sign == "\u0dda":    # ේ
-                out.append("f" + prefix + base + medial + "a")
+                if (
+                    not is_ksha
+                    and medial != "H"
+                    and ch in _FM_HALANT_LIGATURES
+                    and has(_FM_HALANT_LIGATURES[ch])
+                ):
+                    out.append("f" + chr(_FM_HALANT_LIGATURES[ch]) + medial + repha_mark)
+                else:
+                    out.append("f" + base + medial + "a" + repha_mark)
             elif sign == "\u0ddb":    # ෛ
-                out.append("ff" + prefix + base + medial)
+                out.append("ff" + base + medial + repha_mark)
             elif sign == "\u0ddc":    # ො
-                out.append("f" + prefix + base + medial + "d")
+                out.append("f" + base + medial + repha_mark + "d")
             elif sign == "\u0ddd":    # ෝ
-                out.append("f" + prefix + base + medial + "da")
+                out.append("f" + base + medial + repha_mark + "da")
             elif sign == "\u0dde":    # ෞ
-                out.append("f" + prefix + base + medial + "D")
+                out.append("f" + base + medial + repha_mark + "D")
             i += 2
             continue
 
@@ -635,6 +730,131 @@ def unicode_to_wijesekara_fm(
         i += 1
 
     return "".join(out)
+
+
+def get_font_studio_profile(
+    family: str,
+    filename: str = "",
+    subfamily: str = "",
+    encoding: str = "unicode",
+) -> Dict[str, Any]:
+    """
+    Return tailored high-quality studio typography defaults for each specific font
+    (optical size, hairline stroke reinforcement, soft glow brightness, ambient shadow,
+    and bold weight) so delicate calligraphy, handwritten FM scripts, and bold Unicode
+    serifs/sans all render crisply like pro TikTok lyric edits.
+    """
+    hint = f"{family} {filename} {subfamily}".lower()
+    if "aloka" in hint:
+        return {
+            "font_size": 50,
+            "font_thickness": 0.40,
+            "font_brightness": 1.20,
+            "outline_width": 0.0,
+            "shadow_depth": 1.6,
+            "bold_text": False,
+            "profile_tag": "Calligraphy HD",
+        }
+    if "chirani" in hint:
+        return {
+            "font_size": 46,
+            "font_thickness": 0.42,
+            "font_brightness": 1.18,
+            "outline_width": 0.0,
+            "shadow_depth": 1.6,
+            "bold_text": False,
+            "profile_tag": "Calligraphy HD",
+        }
+    if "nimsara" in hint:
+        return {
+            "font_size": 46,
+            "font_thickness": 0.22,
+            "font_brightness": 1.16,
+            "outline_width": 0.0,
+            "shadow_depth": 1.8,
+            "bold_text": False,
+            "profile_tag": "Handwritten HD",
+        }
+    if "nidahasa" in hint or "mihiravi" in hint:
+        return {
+            "font_size": 46,
+            "font_thickness": 0.15,
+            "font_brightness": 1.15,
+            "outline_width": 0.0,
+            "shadow_depth": 1.8,
+            "bold_text": False,
+            "profile_tag": "Handwritten HD",
+        }
+    if "maya" in hint:
+        return {
+            "font_size": 44,
+            "font_thickness": 0.0,
+            "font_brightness": 1.12,
+            "outline_width": 0.0,
+            "shadow_depth": 2.0,
+            "bold_text": False,
+            "profile_tag": "Stylish Script",
+        }
+    if "amshiru" in hint or hint.startswith("ams"):
+        return {
+            "font_size": 42,
+            "font_thickness": 0.0,
+            "font_brightness": 1.12,
+            "outline_width": 0.0,
+            "shadow_depth": 2.0,
+            "bold_text": False,
+            "profile_tag": "Bold Script",
+        }
+    if any(k in hint for k in ("hand", "script", "callig", "brush", "thin", "light")):
+        return {
+            "font_size": 48,
+            "font_thickness": 0.30,
+            "font_brightness": 1.18,
+            "outline_width": 0.0,
+            "shadow_depth": 1.6,
+            "bold_text": False,
+            "profile_tag": "Calligraphy HD",
+        }
+    if any(k in hint for k in ("abhaya", "maname", "noto serif", "iskoola", "sangam", "sinhala mn")):
+        is_bold_variant = "bold" in hint and "regular" not in hint
+        return {
+            "font_size": 42,
+            "font_thickness": 0.0,
+            "font_brightness": 1.12,
+            "outline_width": 0.0,
+            "shadow_depth": 2.0,
+            "bold_text": is_bold_variant,
+            "profile_tag": "Poetic Serif",
+        }
+    if any(k in hint for k in ("noto sans", "gemunu", "yaldevi", "nirmala")):
+        return {
+            "font_size": 38,
+            "font_thickness": 0.0,
+            "font_brightness": 1.10,
+            "outline_width": 0.0,
+            "shadow_depth": 2.0,
+            "bold_text": True,
+            "profile_tag": "Clean Modern",
+        }
+    if encoding == "wijesekara_fm":
+        return {
+            "font_size": 44,
+            "font_thickness": 0.12,
+            "font_brightness": 1.14,
+            "outline_width": 0.0,
+            "shadow_depth": 1.8,
+            "bold_text": False,
+            "profile_tag": "Custom FM HD",
+        }
+    return {
+        "font_size": 40,
+        "font_thickness": 0.0,
+        "font_brightness": 1.10,
+        "outline_width": 0.0,
+        "shadow_depth": 2.0,
+        "bold_text": "regular" not in hint,
+        "profile_tag": "Studio HD",
+    }
 
 
 def build_font_entry_from_file(font_file: Path) -> Dict[str, Any]:
@@ -691,7 +911,15 @@ def build_font_entry_from_file(font_file: Path) -> Dict[str, Any]:
     is_bold_file = "bold" in subfamily.lower()
     mtime = float(font_file.stat().st_mtime)
     is_newly_added = (not catalog_match) and ((time.time() - mtime) < 86400 * 3)
-    supported_high = sorted(cp for cp in cps if 0x80 <= cp <= 0xFF or cp == 0x7E)
+    supported_high = sorted(
+        cp for cp in cps if 0x80 <= cp <= 0xFF or cp in (0x2F, 0x3F, 0x5C, 0x7E)
+    )
+    recommended_style = get_font_studio_profile(
+        family=ui_family,
+        filename=font_file.name,
+        subfamily=subfamily,
+        encoding=encoding,
+    )
     return {
         "family": ui_family,
         "ass_family": ass_family,
@@ -701,6 +929,7 @@ def build_font_entry_from_file(font_file: Path) -> Dict[str, Any]:
         "style_tag": style_tag,
         "encoding": encoding,
         "supported_codepoints": supported_high,
+        "recommended_style": recommended_style,
         "sample_si": sample_si,
         "url": file_url,
         "regular_url": "" if is_bold_file else file_url,
@@ -719,7 +948,9 @@ def _iter_custom_font_files() -> List[Path]:
         (
             p
             for p in FONTS_DIR.iterdir()
-            if p.is_file() and p.suffix.lower() in (".ttf", ".otf")
+            if p.is_file()
+            and not p.name.startswith(".")
+            and p.suffix.lower() in (".ttf", ".otf")
         ),
         key=lambda p: p.name.lower(),
     )
@@ -902,9 +1133,27 @@ def list_available_fonts() -> Dict[str, Any]:
     seen_ui_families = set(custom_order)
 
     # Put Sinhala Sangam MN first if present (macOS), followed by custom TTF Sinhala fonts, then other system fonts
-    default_primary = [f for f in SYSTEM_DEFAULT_FONTS if f["family"] == "Sinhala Sangam MN"]
+    default_primary = [
+        {
+            **f,
+            "recommended_style": get_font_studio_profile(
+                family=f["family"],
+                filename=f.get("filename", ""),
+                encoding="unicode",
+            ),
+        }
+        for f in SYSTEM_DEFAULT_FONTS
+        if f["family"] == "Sinhala Sangam MN"
+    ]
     remaining_system = [
-        f
+        {
+            **f,
+            "recommended_style": get_font_studio_profile(
+                family=f["family"],
+                filename=f.get("filename", ""),
+                encoding="unicode",
+            ),
+        }
         for f in SYSTEM_DEFAULT_FONTS
         if f["family"] != "Sinhala Sangam MN" and f["family"].lower() not in seen_ui_families
     ]
@@ -1063,7 +1312,7 @@ def render_ffmpeg_font_preview_png(
     clean_text = (sample_text or "මගේ අභියස ලෝකයක් තියා").strip()[:90]
     resolved_ass_fam, resolved_bold = resolve_ass_font_spec(font_family, bold_text)
     cache_key = hashlib.md5(
-        f"v8|{font_family}|{resolved_ass_fam}|{resolved_bold}|{clean_text}|{font_size}|{font_thickness}|{font_brightness}|{primary_color_hex}|{outline_width}|{shadow_depth}|{bold_text}|{italic_text}|{watermark_text}".encode(
+        f"v10|{font_family}|{resolved_ass_fam}|{resolved_bold}|{clean_text}|{font_size}|{font_thickness}|{font_brightness}|{primary_color_hex}|{outline_width}|{shadow_depth}|{bold_text}|{italic_text}|{watermark_text}".encode(
             "utf-8"
         )
     ).hexdigest()[:14]
@@ -1107,8 +1356,9 @@ def render_ffmpeg_font_preview_png(
     safe_fonts_dir_arg = fonts_dir_arg.replace("'", r"'\''")
 
     vf_chain = (
-        f"drawbox=x=0:y=0:w=1080:h=1920:color=0x16120e:t=fill,"
-        f"drawbox=x=80:y=820:w=920:h=280:color=0x261c14@0.85:t=fill,"
+        f"format=rgb24,"
+        f"drawbox=x=0:y=0:w=1080:h=1920:color=0x0d1524:t=fill,"
+        f"drawbox=x=80:y=820:w=920:h=280:color=0x132038@0.92:t=fill,"
         f"ass={ass_path.name}:fontsdir='{safe_fonts_dir_arg}',"
         f"crop=920:240:80:840"
     )

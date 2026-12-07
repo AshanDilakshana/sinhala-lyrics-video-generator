@@ -40,6 +40,8 @@ class LoopMode(str, Enum):
 class LyricTransition(str, Enum):
     AUTO = "auto"
     WORD_FADE = "word_fade"
+    WORD_HIGHLIGHT = "word_highlight"
+    WORD_POP = "word_pop"
     SOFT_FADE = "soft_fade"
     POP_SCALE = "pop_scale"
     SLIDE_UP = "slide_up"
@@ -105,6 +107,10 @@ class VideoEditConfig(BaseModel):
     clip_segments_json: str = Field(
         default="",
         description="Optional JSON array of kept video blade segments [{'start': float, 'end': float}]",
+    )
+    link_audio_to_video_cuts: bool = Field(
+        default=False,
+        description="When True, video cut/trim segments also slice song audio and remap synced captions to match the cut video duration",
     )
     loop_mode: LoopMode = Field(
         default=LoopMode.CROSSFADE,

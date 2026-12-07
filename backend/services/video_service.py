@@ -4,11 +4,12 @@ import math
 import os
 import shutil
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 from PIL import Image, ImageDraw, ImageFont
 
 from backend.config import FONTS_DIR
-from backend.models import ColorGradePreset, FrameLayout, LoopMode, VideoEditConfig
+from backend.models import ColorGradePreset, FrameLayout, LoopMode, LyricLine, VideoEditConfig, WordTiming
+from backend.services.hardware_service import get_video_encode_args, get_video_encoder_info
 from backend.services.media_service import get_ffmpeg_binary, get_media_duration
 from backend.services.subtitle_service import watermark_uses_bitmap_overlay
 
@@ -27,6 +28,44 @@ BT709_COLOR_FLAGS: List[str] = [
     "-color_range",
     "tv",
 ]
+
+
+async def _run_ffmpeg_video_encode(
+    build_cmd: Callable[[List[str]], List[str]],
+    quality: str = "intermediate",
+    cwd: Optional[Path] = None,
+) -> Tuple[int, bytes]:
+    """
+    Execute an FFmpeg video encoding command using auto-detected GPU acceleration
+    (`h264_nvenc` / `h264_videotoolbox` / `h264_qsv` / `h264_amf`) when available,
+    automatically falling back to CPU `libx264` if no GPU exists or if GPU encoding fails.
+    """
+    enc_info = get_video_encoder_info()
+    use_gpu = enc_info["mode"] == "gpu"
+    cmd = build_cmd(get_video_encode_args(quality=quality, force_cpu=not use_gpu))
+    proc = await asyncio.create_subprocess_exec(
+        *cmd,
+        cwd=str(cwd.resolve()) if cwd else None,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    _, stderr = await proc.communicate()
+    if proc.returncode != 0 and use_gpu:
+        logger.warning(
+            "GPU video encoder '%s' failed (rc=%s); retrying seamlessly on CPU (libx264): %s",
+            enc_info["encoder"],
+            proc.returncode,
+            stderr.decode("utf-8", errors="replace")[-220:],
+        )
+        cpu_cmd = build_cmd(get_video_encode_args(quality=quality, force_cpu=True))
+        proc = await asyncio.create_subprocess_exec(
+            *cpu_cmd,
+            cwd=str(cwd.resolve()) if cwd else None,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        _, stderr = await proc.communicate()
+    return int(proc.returncode or 0), stderr
 
 
 def _build_css_vignette_layer(card_w: int, card_h: int) -> Image.Image:
@@ -342,31 +381,26 @@ async def _build_smooth_looped_video_to_duration(
             "[rev_in]reverse[rev];"
             "[fwd][rev]concat=n=2:v=1:a=0,fps=30,format=yuv420p[vout]"
         )
-        proc = await asyncio.create_subprocess_exec(
-            ffmpeg_bin,
-            "-y",
-            "-i",
-            str(base_visual.resolve()),
-            "-an",
-            "-filter_complex",
-            fc,
-            "-map",
-            "[vout]",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "ultrafast",
-            "-crf",
-            "18",
-            *BT709_COLOR_FLAGS,
-            "-loglevel",
-            "error",
-            str(boomerang_unit.resolve()),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+        boom_rc, stderr = await _run_ffmpeg_video_encode(
+            lambda v_enc: [
+                ffmpeg_bin,
+                "-y",
+                "-i",
+                str(base_visual.resolve()),
+                "-an",
+                "-filter_complex",
+                fc,
+                "-map",
+                "[vout]",
+                *v_enc,
+                *BT709_COLOR_FLAGS,
+                "-loglevel",
+                "error",
+                str(boomerang_unit.resolve()),
+            ],
+            quality="intermediate",
         )
-        _, stderr = await proc.communicate()
-        if proc.returncode == 0 and boomerang_unit.exists():
+        if boom_rc == 0 and boomerang_unit.exists():
             unit_dur = await get_media_duration(boomerang_unit)
             repeats = max(2, int(math.ceil((target_duration + 1.0) / max(unit_dur, 0.5))))
             loop_list_txt = job_temp_dir / "boomerang_concat.txt"
@@ -409,28 +443,23 @@ async def _build_smooth_looped_video_to_duration(
             seamless_unit = job_temp_dir / "loop_seamless_unit.mp4"
 
             # 1. Extract the very first `d` seconds so Play #1 starts at frame 0.00s
-            head_proc = await asyncio.create_subprocess_exec(
-                ffmpeg_bin,
-                "-y",
-                "-i",
-                str(base_visual.resolve()),
-                "-an",
-                "-vf",
-                f"trim=start=0:end={d},setpts=PTS-STARTPTS,fps=30,format=yuv420p",
-                "-c:v",
-                "libx264",
-                "-preset",
-                "ultrafast",
-                "-crf",
-                "18",
-                *BT709_COLOR_FLAGS,
-                "-loglevel",
-                "error",
-                str(head_intro.resolve()),
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
+            head_rc, _ = await _run_ffmpeg_video_encode(
+                lambda v_enc: [
+                    ffmpeg_bin,
+                    "-y",
+                    "-i",
+                    str(base_visual.resolve()),
+                    "-an",
+                    "-vf",
+                    f"trim=start=0:end={d},setpts=PTS-STARTPTS,fps=30,format=yuv420p",
+                    *v_enc,
+                    *BT709_COLOR_FLAGS,
+                    "-loglevel",
+                    "error",
+                    str(head_intro.resolve()),
+                ],
+                quality="intermediate",
             )
-            await head_proc.communicate()
 
             # 2. Build `seamless_unit` = BODY (d..D) crossfaded at the end with HEAD (0..d)
             fc = (
@@ -439,32 +468,27 @@ async def _build_smooth_looped_video_to_duration(
                 f"[v_head_in]trim=start=0:end={d},setpts=PTS-STARTPTS[head];"
                 f"[body][head]xfade=transition=fade:duration={d}:offset={offset},fps=30,format=yuv420p[vout]"
             )
-            unit_proc = await asyncio.create_subprocess_exec(
-                ffmpeg_bin,
-                "-y",
-                "-i",
-                str(base_visual.resolve()),
-                "-an",
-                "-filter_complex",
-                fc,
-                "-map",
-                "[vout]",
-                "-c:v",
-                "libx264",
-                "-preset",
-                "ultrafast",
-                "-crf",
-                "18",
-                *BT709_COLOR_FLAGS,
-                "-loglevel",
-                "error",
-                str(seamless_unit.resolve()),
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
+            unit_rc, _ = await _run_ffmpeg_video_encode(
+                lambda v_enc: [
+                    ffmpeg_bin,
+                    "-y",
+                    "-i",
+                    str(base_visual.resolve()),
+                    "-an",
+                    "-filter_complex",
+                    fc,
+                    "-map",
+                    "[vout]",
+                    *v_enc,
+                    *BT709_COLOR_FLAGS,
+                    "-loglevel",
+                    "error",
+                    str(seamless_unit.resolve()),
+                ],
+                quality="intermediate",
             )
-            await unit_proc.communicate()
 
-            if head_proc.returncode == 0 and unit_proc.returncode == 0 and seamless_unit.exists():
+            if head_rc == 0 and unit_rc == 0 and seamless_unit.exists():
                 unit_dur = await get_media_duration(seamless_unit)
                 repeats = max(2, int(math.ceil((target_duration + 1.5) / max(unit_dur, 0.5))))
                 entries = [f"file '{head_intro.name}'"] + [
@@ -549,33 +573,26 @@ async def _blend_multiple_clips_with_xfade(
         prev_label = out_label
 
     blended_path = job_temp_dir / "stitched_xfade_visuals.mp4"
-    cmd = [
-        ffmpeg_bin,
-        "-y",
-        *input_args,
-        "-an",
-        "-filter_complex",
-        ";".join(fc_parts),
-        "-map",
-        "[vout]",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "ultrafast",
-        "-crf",
-        "18",
-        *BT709_COLOR_FLAGS,
-        "-loglevel",
-        "error",
-        str(blended_path.resolve()),
-    ]
-    proc = await asyncio.create_subprocess_exec(
-        *cmd,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
+    xfade_fc = ";".join(fc_parts)
+    blend_rc, _ = await _run_ffmpeg_video_encode(
+        lambda v_enc: [
+            ffmpeg_bin,
+            "-y",
+            *input_args,
+            "-an",
+            "-filter_complex",
+            xfade_fc,
+            "-map",
+            "[vout]",
+            *v_enc,
+            *BT709_COLOR_FLAGS,
+            "-loglevel",
+            "error",
+            str(blended_path.resolve()),
+        ],
+        quality="intermediate",
     )
-    await proc.communicate()
-    if proc.returncode == 0 and blended_path.exists():
+    if blend_rc == 0 and blended_path.exists():
         logger.info(
             "Blended %d visual clips with smooth %.2fs xfade transitions -> %.2fs",
             len(normalized_clips),
@@ -584,6 +601,177 @@ async def _blend_multiple_clips_with_xfade(
         )
         return blended_path
     return None
+
+
+def parse_kept_video_segments(
+    edit_config: VideoEditConfig,
+    source_duration: float,
+) -> List[Tuple[float, float]]:
+    """
+    Parse kept video cut/trim segments from `edit_config.clip_segments_json`
+    (or fallback to `clip_trim_start` / `clip_trim_end` when set).
+    Returns sorted valid `(start, end)` pairs clamped to `[0, source_duration]`.
+    """
+    import json as _json
+
+    parsed: List[Tuple[float, float]] = []
+    if getattr(edit_config, "clip_segments_json", ""):
+        try:
+            raw_segs = _json.loads(edit_config.clip_segments_json)
+            if isinstance(raw_segs, list):
+                for item in raw_segs:
+                    s_val = max(0.0, float(item.get("start", 0.0)))
+                    e_val = min(source_duration, float(item.get("end", 0.0))) if source_duration > 0 else float(item.get("end", 0.0))
+                    if e_val > s_val + 0.15:
+                        parsed.append((round(s_val, 3), round(e_val, 3)))
+        except Exception:
+            parsed = []
+
+    if not parsed and (edit_config.clip_trim_start > 0.01 or edit_config.clip_trim_end > 0.01):
+        s_val = max(0.0, min(edit_config.clip_trim_start, max(0.0, source_duration - 0.25)))
+        e_val = (
+            min(source_duration, s_val + edit_config.clip_trim_end)
+            if edit_config.clip_trim_end > 0.01
+            else source_duration
+        )
+        if e_val > s_val + 0.15:
+            parsed.append((round(s_val, 3), round(e_val, 3)))
+
+    return parsed
+
+
+async def slice_audio_by_segments(
+    audio_path: Path,
+    segments: List[Tuple[float, float]],
+    output_path: Path,
+    clip_speed: float = 1.0,
+) -> Tuple[Path, float]:
+    """
+    Slice and concatenate an audio track to match the exact kept video cut segments
+    so linked video+audio cuts stay 100% in sync (with no leftover full-song tail).
+    """
+    if not segments:
+        dur = await get_media_duration(audio_path)
+        return audio_path, dur
+
+    speed = max(0.5, min(float(clip_speed or 1.0), 2.0))
+    filter_parts: List[str] = []
+    concat_inputs: List[str] = []
+
+    for idx, (s_start, s_end) in enumerate(segments):
+        label = f"a{idx}"
+        chain = f"[0:a]atrim=start={s_start:.3f}:end={s_end:.3f},asetpts=PTS-STARTPTS"
+        if abs(speed - 1.0) > 0.01:
+            chain += f",atempo={speed:.4f}"
+        chain += f"[{label}]"
+        filter_parts.append(chain)
+        concat_inputs.append(f"[{label}]")
+
+    if len(segments) == 1:
+        filter_complex = filter_parts[0]
+        map_label = "[a0]"
+    else:
+        filter_parts.append(
+            f"{''.join(concat_inputs)}concat=n={len(segments)}:v=0:a=1[aout]"
+        )
+        filter_complex = ";".join(filter_parts)
+        map_label = "[aout]"
+
+    cmd = [
+        get_ffmpeg_binary(),
+        "-y",
+        "-i",
+        str(audio_path.resolve()),
+        "-filter_complex",
+        filter_complex,
+        "-map",
+        map_label,
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-ar",
+        "44100",
+        "-loglevel",
+        "error",
+        str(output_path.resolve()),
+    ]
+    proc = await asyncio.create_subprocess_exec(
+        *cmd,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    _, stderr = await proc.communicate()
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"Failed to slice linked audio by video cuts: {stderr.decode('utf-8', errors='replace')}"
+        )
+
+    actual_dur = await get_media_duration(output_path)
+    expected_dur = sum(max(0.0, (e - s) / speed) for s, e in segments)
+    return output_path, round(actual_dur if actual_dur > 0.1 else expected_dur, 3)
+
+
+def remap_lyrics_to_segments(
+    lines: List[LyricLine],
+    segments: List[Tuple[float, float]],
+    clip_speed: float = 1.0,
+    lyrics_offset_sec: float = 0.0,
+) -> List[LyricLine]:
+    """
+    Non-destructively filter and remap source-timeline lyrics (and per-word karaoke timings)
+    into the edited cut timeline defined by `segments`.
+    """
+    if not lines or not segments:
+        return lines
+
+    speed = max(0.5, min(float(clip_speed or 1.0), 2.0))
+    remapped: List[LyricLine] = []
+
+    out_offset = 0.0
+    for seg_s, seg_e in segments:
+        seg_out_dur = max(0.0, (seg_e - seg_s) / speed)
+        for line in lines:
+            disp_s = line.start + lyrics_offset_sec
+            disp_e = line.end + lyrics_offset_sec
+            ov_s = max(disp_s, seg_s)
+            ov_e = min(disp_e, seg_e)
+            if ov_e - ov_s < 0.15:
+                continue
+
+            new_s = round(max(0.0, out_offset + (ov_s - seg_s) / speed), 2)
+            new_e = round(max(new_s + 0.15, out_offset + (ov_e - seg_s) / speed), 2)
+
+            new_words: Optional[List[WordTiming]] = None
+            if line.words:
+                mapped_w: List[WordTiming] = []
+                for w in line.words:
+                    ws = disp_s + (w.start_ms / 1000.0)
+                    we = disp_s + (w.end_ms / 1000.0)
+                    w_ov_s = max(ws, ov_s)
+                    w_ov_e = min(we, ov_e)
+                    if w_ov_e <= w_ov_s + 0.01:
+                        continue
+                    rel_s_ms = max(0, int(round(((w_ov_s - ov_s) / speed) * 1000.0)))
+                    rel_e_ms = max(rel_s_ms + 30, int(round(((w_ov_e - ov_s) / speed) * 1000.0)))
+                    mapped_w.append(
+                        WordTiming(word=w.word, start_ms=rel_s_ms, end_ms=rel_e_ms)
+                    )
+                if mapped_w:
+                    new_words = mapped_w
+
+            remapped.append(
+                LyricLine(
+                    start=new_s,
+                    end=new_e,
+                    text=line.text,
+                    words=new_words,
+                )
+            )
+        out_offset += seg_out_dur
+
+    remapped.sort(key=lambda l: (l.start, l.end))
+    return remapped
 
 
 async def prepare_concatenated_visual_source(
@@ -655,7 +843,7 @@ async def prepare_concatenated_visual_source(
         if len(visual_clips) == 1 and idx == 0 and parsed_segments:
             slice_specs = []
             for seg_idx, (s_start, s_end) in enumerate(parsed_segments):
-                safe_s = max(0.0, min(s_start, max(0.0, clip_dur - 0.5)))
+                safe_s = max(0.0, min(s_start, max(0.0, clip_dur - 0.25)))
                 safe_e = min(clip_dur, s_end)
                 if safe_e > safe_s + 0.15:
                     slice_specs.append((seg_idx, safe_s, round(safe_e - safe_s, 3)))
@@ -678,40 +866,44 @@ async def prepare_concatenated_visual_source(
 
         for seg_idx, s_start, s_dur in slice_specs:
             norm_path = job_temp_dir / f"norm_clip_{idx:02d}_seg_{seg_idx:02d}.mp4"
-            trim_args: List[str] = []
-            if s_start > 0:
-                trim_args.extend(["-ss", f"{s_start:.2f}"])
-            if s_dur > 0:
-                trim_args.extend(["-t", f"{s_dur:.2f}"])
+            # Frame-accurate seek + exact source-time trim before speed scaling:
+            # -ss before -i with re-encoding performs accurate seek in FFmpeg;
+            # setpts=PTS-STARTPTS + trim=duration=... guarantees exact millisecond duration
+            # regardless of container keyframe spacing or clip_speed != 1.0.
+            input_seek_args: List[str] = []
+            if s_start > 0.001:
+                input_seek_args.extend(["-ss", f"{s_start:.3f}"])
+            if s_dur > 0.0:
+                # Read a tiny 0.5s buffer past s_dur so long source files don't demux to EOF,
+                # while filter-level trim=duration=... enforces millisecond frame accuracy.
+                input_seek_args.extend(["-t", f"{s_dur + 0.5:.3f}"])
 
-            cmd = [
-                get_ffmpeg_binary(),
-                "-y",
-                *trim_args,
-                "-i",
-                str(clip_path.resolve()),
-                "-an",
-                "-vf",
-                base_vf,
-                "-c:v",
-                "libx264",
-                "-preset",
-                "ultrafast",
-                "-crf",
-                "18",
-                *BT709_COLOR_FLAGS,
-                "-loglevel",
-                "error",
-                str(norm_path.resolve()),
-            ]
+            seg_vf_steps: List[str] = ["setpts=PTS-STARTPTS"]
+            if s_dur > 0.0:
+                seg_vf_steps.append(f"trim=duration={s_dur:.3f}")
+                seg_vf_steps.append("setpts=PTS-STARTPTS")
+            seg_vf_steps.append(base_vf)
+            seg_vf = ",".join(seg_vf_steps)
 
-            proc = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
+            norm_rc, stderr = await _run_ffmpeg_video_encode(
+                lambda v_enc: [
+                    get_ffmpeg_binary(),
+                    "-y",
+                    *input_seek_args,
+                    "-i",
+                    str(clip_path.resolve()),
+                    "-an",
+                    "-vf",
+                    seg_vf,
+                    *v_enc,
+                    *BT709_COLOR_FLAGS,
+                    "-loglevel",
+                    "error",
+                    str(norm_path.resolve()),
+                ],
+                quality="intermediate",
             )
-            _, stderr = await proc.communicate()
-            if proc.returncode != 0:
+            if norm_rc != 0:
                 raise RuntimeError(
                     f"Failed to normalize AI clip {clip_path.name}: {stderr.decode('utf-8', errors='replace')}"
                 )
@@ -720,11 +912,16 @@ async def prepare_concatenated_visual_source(
     if len(normalized_clips) == 1:
         base_visual = normalized_clips[0]
     else:
-        xfade_blended = await _blend_multiple_clips_with_xfade(
-            normalized_clips=normalized_clips,
-            job_temp_dir=job_temp_dir,
-            loop_mode=edit_config.loop_mode,
-        )
+        # Only crossfade-blend when mixing multiple distinct uploaded clips.
+        # When a single video is cut into multiple kept parts (deleted sections in between),
+        # stitch with crisp frame-accurate hard cuts (concat) so no kept frames are eaten by xfade.
+        xfade_blended = None
+        if is_multi_clip:
+            xfade_blended = await _blend_multiple_clips_with_xfade(
+                normalized_clips=normalized_clips,
+                job_temp_dir=job_temp_dir,
+                loop_mode=edit_config.loop_mode,
+            )
         if xfade_blended is not None:
             base_visual = xfade_blended
         else:
@@ -921,62 +1118,58 @@ async def render_aesthetic_lyrics_video(
     fade_prefix = f"{fade_chain}," if fade_chain != "null" else ""
     graph_parts.append(
         f"{current_canvas_label}[1:v]overlay=0:0:format=rgb,{fade_prefix}"
+        f"format=rgb24,ass={local_ass_name}:fontsdir=fonts,"
         "scale=in_color_matrix=bt709:in_range=full:out_color_matrix=bt709:out_range=tv:"
-        "flags=accurate_rnd+full_chroma_int,format=yuv420p,"
-        f"ass={local_ass_name}:fontsdir=fonts,format=yuv420p[vout]"
+        "flags=accurate_rnd+full_chroma_int+lanczos,format=yuv420p[vout]"
     )
     graph_parts.append(f"[2:a]{audio_filter_chain}[aout]")
     filter_complex = ";".join(graph_parts)
 
-    cmd = [
-        get_ffmpeg_binary(),
-        "-y",
-        "-stream_loop",
-        "-1",
-        "-i",
-        str(stitched_visual.resolve()),
-        "-i",
-        str(mask_png_path.resolve()),
-        "-i",
-        str(song_audio_path.resolve()),
-        *extra_inputs,
-        "-filter_complex",
-        filter_complex,
-        "-map",
-        "[vout]",
-        "-map",
-        "[aout]",
-        "-t",
-        f"{target_duration:.2f}",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "fast",
-        "-crf",
-        "18",
-        *BT709_COLOR_FLAGS,
-        "-c:a",
-        "aac",
-        "-b:a",
-        "192k",
-        "-movflags",
-        "+faststart",
-        "-shortest",
-        "-loglevel",
-        "error",
-        str(output_video_path.resolve()),
-    ]
-
-    logger.info("Running FFmpeg aesthetic editor pipeline: %s", " ".join(cmd))
-    process = await asyncio.create_subprocess_exec(
-        *cmd,
-        cwd=str(job_temp_dir.resolve()),
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
+    enc_info = get_video_encoder_info()
+    logger.info(
+        "Running FFmpeg aesthetic editor pipeline via %s (%s)...",
+        enc_info["encoder"],
+        enc_info["label"],
     )
-    _, stderr = await process.communicate()
+    render_rc, stderr = await _run_ffmpeg_video_encode(
+        lambda v_enc: [
+            get_ffmpeg_binary(),
+            "-y",
+            "-stream_loop",
+            "-1",
+            "-i",
+            str(stitched_visual.resolve()),
+            "-i",
+            str(mask_png_path.resolve()),
+            "-i",
+            str(song_audio_path.resolve()),
+            *extra_inputs,
+            "-filter_complex",
+            filter_complex,
+            "-map",
+            "[vout]",
+            "-map",
+            "[aout]",
+            "-t",
+            f"{target_duration:.2f}",
+            *v_enc,
+            *BT709_COLOR_FLAGS,
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-movflags",
+            "+faststart",
+            "-shortest",
+            "-loglevel",
+            "error",
+            str(output_video_path.resolve()),
+        ],
+        quality="final",
+        cwd=job_temp_dir,
+    )
 
-    if process.returncode != 0:
+    if render_rc != 0:
         err_msg = stderr.decode("utf-8", errors="replace")
         raise RuntimeError(f"FFmpeg video editor rendering failed: {err_msg}")
 

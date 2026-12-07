@@ -23,6 +23,8 @@ from backend.config import (
     create_resilient_sync_client,
 )
 from backend.models import LyricLine, WordTiming
+from backend.services.ai_gpu_worker import run_demucs_in_worker, run_mms_align_in_worker
+from backend.services.hardware_service import get_torch_device
 from backend.services.media_service import get_ffmpeg_binary
 from backend.services.sri_lanka_lyrics_service import (
     _canonical_singlish_word,
@@ -365,94 +367,39 @@ def _extract_stereo_vocal_isolated_wav(audio_path: Path, job_temp_dir: Path) -> 
 
     ffmpeg_bin = get_ffmpeg_binary()
 
-    # 1. Try Neural Demucs Separation (`htdemucs`)
-    demucs_model, vocals_idx = _get_demucs_model()
-    if demucs_model is not None:
-        try:
-            import torch
-            import torchaudio.functional as TAF
-            from demucs.apply import apply_model
-
-            proc = subprocess.run(
-                [
-                    ffmpeg_bin,
-                    "-y",
-                    "-i",
-                    str(src_path),
-                    "-f",
-                    "f32le",
-                    "-acodec",
-                    "pcm_f32le",
-                    "-ac",
-                    "2",
-                    "-ar",
-                    str(demucs_model.samplerate),
-                    "-loglevel",
-                    "error",
-                    "pipe:1",
-                ],
-                check=True,
-                capture_output=True,
-                timeout=30,
+    # 1. Try Neural Demucs Separation (`htdemucs`) in isolated main-thread GPU/CPU worker
+    try:
+        tmp_wav = job_temp_dir / "vocal_isolated_demucs.tmp.wav"
+        ok, used_device, elapsed_sec, err_msg = run_demucs_in_worker(src_path, tmp_wav)
+        if ok and tmp_wav.exists() and tmp_wav.stat().st_size > 2048:
+            tmp_wav.replace(demucs_wav)
+            meta_file.write_text(
+                json.dumps(
+                    {
+                        "engine": "htdemucs",
+                        "device": used_device,
+                        "src_name": src_path.name,
+                        "src_size": src_stat.st_size,
+                        "src_mtime_ns": src_stat.st_mtime_ns,
+                    },
+                    indent=2,
+                ),
+                encoding="utf-8",
             )
-            pcm = np.frombuffer(proc.stdout, dtype=np.float32).copy()
-            if pcm.size >= demucs_model.samplerate:
-                wav_stereo = torch.from_numpy(pcm.reshape(-1, 2).T)  # (2, T)
-                ref = wav_stereo.mean(dim=0)
-                ref_mean = ref.mean()
-                ref_std = ref.std().clamp(min=1e-6)
-                wav_in = ((wav_stereo - ref_mean) / ref_std).unsqueeze(0)
-
-                t0 = time.monotonic()
-                with torch.inference_mode():
-                    stems = apply_model(
-                        demucs_model,
-                        wav_in,
-                        device="cpu",
-                        shifts=1,
-                        split=True,
-                        overlap=0.25,
-                        progress=False,
-                    )
-                vocals_stereo = stems[0, vocals_idx] * ref_std + ref_mean
-                vocals_mono = vocals_stereo.mean(dim=0, keepdim=True)
-                if demucs_model.samplerate != 16000:
-                    vocals_16k = TAF.resample(vocals_mono, demucs_model.samplerate, 16000)
-                else:
-                    vocals_16k = vocals_mono
-
-                samples_i16 = (
-                    vocals_16k.squeeze(0).clamp(-1.0, 1.0).numpy() * 32767.0
-                ).astype(np.int16)
-
-                tmp_wav = job_temp_dir / "vocal_isolated_demucs.tmp.wav"
-                with wave.open(str(tmp_wav), "wb") as wf:
-                    wf.setnchannels(1)
-                    wf.setsampwidth(2)
-                    wf.setframerate(16000)
-                    wf.writeframes(samples_i16.tobytes())
-                tmp_wav.replace(demucs_wav)
-
-                meta_file.write_text(
-                    json.dumps(
-                        {
-                            "engine": "htdemucs",
-                            "src_name": src_path.name,
-                            "src_size": src_stat.st_size,
-                            "src_mtime_ns": src_stat.st_mtime_ns,
-                        },
-                        indent=2,
-                    ),
-                    encoding="utf-8",
-                )
-                logger.info(
-                    "Demucs vocal stem extracted in %.2fs -> %s",
-                    time.monotonic() - t0,
-                    demucs_wav.name,
-                )
-                return demucs_wav
-        except Exception as exc:
-            logger.warning("Demucs vocal separation failed (%s); falling back to FFmpeg stereo filter.", exc)
+            logger.info(
+                "Demucs vocal stem extracted in %.2fs on %s -> %s",
+                elapsed_sec,
+                used_device,
+                demucs_wav.name,
+            )
+            return demucs_wav
+        if err_msg:
+            logger.warning(
+                "Demucs vocal separation failed (%s); falling back to FFmpeg stereo filter.",
+                err_msg,
+            )
+    except Exception as exc:
+        logger.warning("Demucs vocal separation failed (%s); falling back to FFmpeg stereo filter.", exc)
 
     # 2. Fallback: FFmpeg Stereo Center-Vocal Isolation + Vocal Bandpass
     out_wav = job_temp_dir / "vocal_isolated_ctc.wav"
@@ -684,7 +631,8 @@ def _get_ctc_aligner_model():
             import torchaudio
 
             bundle = torchaudio.pipelines.MMS_FA
-            logger.info("Loading local AI Meta MMS_FA Forced Aligner (cpu)...")
+            ai_device = get_torch_device()
+            logger.info("Loading local AI Meta MMS_FA Forced Aligner (%s)...", ai_device)
             # Prefer pre-downloaded `mms_fa_model.pt` in torch hub checkpoints if present
             ckpt_path = Path(torch.hub.get_dir()) / "checkpoints" / "mms_fa_model.pt"
             if ckpt_path.exists() and ckpt_path.stat().st_size > 100_000_000:
@@ -692,6 +640,18 @@ def _get_ctc_aligner_model():
             else:
                 model = bundle.get_model(with_star=True)
             model.eval()
+            active_device = ai_device
+            if active_device != "cpu":
+                try:
+                    model = model.to(active_device)
+                except Exception as move_exc:
+                    logger.warning(
+                        "Could not move MMS_FA to '%s' (%s); using CPU.",
+                        active_device,
+                        move_exc,
+                    )
+                    model = model.to("cpu")
+                    active_device = "cpu"
             tokenizer = bundle.get_tokenizer()
             aligner = bundle.get_aligner()
             sr = int(getattr(bundle, "sample_rate", 16000))
@@ -700,7 +660,7 @@ def _get_ctc_aligner_model():
             _CTC_ALIGNER_STATE["tokenizer"] = tokenizer
             _CTC_ALIGNER_STATE["aligner"] = aligner
             _CTC_ALIGNER_STATE["sample_rate"] = sr
-            _CTC_ALIGNER_STATE["device"] = "cpu"
+            _CTC_ALIGNER_STATE["device"] = active_device
             return model, tokenizer, aligner, sr
         except Exception as exc:
             _CTC_ALIGNER_STATE["unavailable"] = True
@@ -764,9 +724,7 @@ def _align_lines_with_ctc_forced_aligner(
     """
     if not active_lines:
         return None
-    model, tokenizer, aligner, target_sr = _get_ctc_aligner_model()
-    if model is None or tokenizer is None or aligner is None:
-        return None
+    target_sr = 16000
 
     line_words_list: List[List[str]] = []
     # For each (line_idx, word_idx), store roman token OR None if punctuation-only
@@ -798,14 +756,21 @@ def _align_lines_with_ctc_forced_aligner(
             total_real_tokens += len(rom)
     transcript_words.append("*")
 
+    # Compact fallback without inter-line '*' absorbers when region is tight
+    transcript_compact: List[str] = ["*"]
+    tok_compact_map: Dict[int, Tuple[int, int]] = {}
+    for l_idx, w_idx, _, rom in roman_plan:
+        if rom:
+            tok_compact_map[len(transcript_compact)] = (l_idx, w_idx)
+            transcript_compact.append(rom)
+    transcript_compact.append("*")
+
     if total_real_tokens == 0 or not tok_idx_to_word:
         return None
 
     vocal_wav = _extract_stereo_vocal_isolated_wav(audio_path, job_temp_dir)
 
     try:
-        import torch
-
         samples = _load_mono_16k_waveform(vocal_wav, target_sr=target_sr)
         if len(samples) < int(target_sr * 0.4):
             return None
@@ -826,64 +791,40 @@ def _align_lines_with_ctc_forced_aligner(
         # Include up to 0.4s transformer context outside the bounded vocal region
         ctx_start = max(0.0, reg_start - 0.40)
         ctx_end = min(wav_dur, reg_end + 0.40)
-        s_samp = int(round(ctx_start * target_sr))
-        e_samp = max(s_samp + 320, int(round(ctx_end * target_sr)))
-        seg_samples = samples[s_samp:e_samp]
-        waveform = torch.from_numpy(seg_samples).unsqueeze(0)  # (1, T)
 
         t0 = time.monotonic()
-        with torch.inference_mode():
-            emission, _ = model(waveform)
-            emission = emission[0].cpu()  # (F, 29) log-probs
-
-        num_frames = int(emission.size(0))
-        if num_frames < 10:
+        worker_res = run_mms_align_in_worker(
+            vocal_wav_path=vocal_wav,
+            transcript_words=transcript_words,
+            transcript_compact=transcript_compact,
+            reg_start=reg_start,
+            reg_end=reg_end,
+            ctx_start=ctx_start,
+            ctx_end=ctx_end,
+            target_sr=target_sr,
+        )
+        if not worker_res.get("ok"):
+            logger.debug("MMS_FA worker skipped/failed: %s", worker_res.get("error"))
             return None
-        frame_dur = (len(seg_samples) / float(target_sr)) / float(num_frames)
 
-        # Crop emission strictly to [reg_start, reg_end] so trailing/leading silence or skips stay excluded
-        f_lo = max(0, min(num_frames - 4, int(math.floor((reg_start - ctx_start) / frame_dur))))
-        f_hi = max(f_lo + 4, min(num_frames, int(math.ceil((reg_end - ctx_start) / frame_dur))))
-        emission_crop = emission[f_lo:f_hi]
-        crop_origin_sec = ctx_start + f_lo * frame_dur
-
-        # Ensure emission frames >= total character targets to guarantee forced_align feasibility
-        tokenized = tokenizer(transcript_words)
-        total_targets = sum(len(ts) for ts in tokenized)
-        if emission_crop.size(0) < total_targets + 2:
-            # Drop optional inter-line '*' first if tight; otherwise abort cleanly to DP fallback
-            transcript_compact = ["*"]
-            tok_compact_map: Dict[int, Tuple[int, int]] = {}
-            for l_idx, w_idx, _, rom in roman_plan:
-                if rom:
-                    tok_compact_map[len(transcript_compact)] = (l_idx, w_idx)
-                    transcript_compact.append(rom)
-            transcript_compact.append("*")
-            tokenized = tokenizer(transcript_compact)
-            total_targets = sum(len(ts) for ts in tokenized)
-            if emission_crop.size(0) < total_targets + 2:
-                logger.debug(
-                    "MMS_FA skipped: %d emission frames < %d phoneme targets.",
-                    int(emission_crop.size(0)),
-                    total_targets,
-                )
-                return None
+        frame_dur = float(worker_res["frame_dur"])
+        crop_origin_sec = float(worker_res["crop_origin_sec"])
+        aligned_spans = worker_res["spans"]
+        if worker_res.get("used_compact"):
             tok_idx_to_word = tok_compact_map
-
-        aligned_spans = aligner(emission_crop, tokenized)
 
         # Gather per-word (start_sec, end_sec, score) across lines
         word_boxes: Dict[Tuple[int, int], Tuple[float, float, float]] = {}
         char_scores: List[float] = []
         for tok_pos, (l_idx, w_idx) in tok_idx_to_word.items():
-            spans = aligned_spans[tok_pos]
+            spans = aligned_spans[tok_pos] if tok_pos < len(aligned_spans) else []
             if not spans:
                 continue
-            w_s = crop_origin_sec + spans[0].start * frame_dur
-            w_e = crop_origin_sec + spans[-1].end * frame_dur
-            mean_sc = sum(sp.score for sp in spans) / len(spans)
+            w_s = crop_origin_sec + spans[0][0] * frame_dur
+            w_e = crop_origin_sec + spans[-1][1] * frame_dur
+            mean_sc = sum(sp[2] for sp in spans) / len(spans)
             word_boxes[(l_idx, w_idx)] = (max(0.0, w_s), min(eff_total, w_e), mean_sc)
-            char_scores.extend(sp.score for sp in spans)
+            char_scores.extend(sp[2] for sp in spans)
 
         if not word_boxes:
             return None
@@ -2132,9 +2073,6 @@ def _refine_line_word_timings_with_mms(
     where global alignment might jump across duplicate stanzas.
     """
     if not lines:
-        return lines
-    model, _, _, _ = _get_ctc_aligner_model()
-    if model is None:
         return lines
 
     refined: List[LyricLine] = []
