@@ -24,6 +24,7 @@ class FrameLayout(str, Enum):
     POLAROID_CINEMA = "polaroid_cinema"
     NEON_GLOW_FRAME = "neon_glow_frame"
     CINEMA_WIDESCREEN = "cinema_widescreen"
+    DUAL_PHOTO_OVERLAY = "dual_photo_overlay"
 
 
 def get_frame_layout_geometry(
@@ -164,6 +165,22 @@ class VideoEditConfig(BaseModel):
     audio_max_duration_sec: float = Field(default=0.0, ge=0.0)
     fade_in_out: bool = Field(default=True)
     audio_fade: bool = Field(default=True, description="Smoothly fade song audio in at start and out at end")
+
+    # Dual Photo Cutout Overlay (Top + Bottom photos with torn-paper transparent center window)
+    dual_overlay_mask_id: str = Field(default="classic_torn_paper")
+    dual_top_scale: float = Field(default=1.0, ge=0.5, le=3.0)
+    dual_top_offset_x: float = Field(default=0.0, ge=-50.0, le=50.0)
+    dual_top_offset_y: float = Field(default=0.0, ge=-50.0, le=50.0)
+    dual_bottom_scale: float = Field(default=1.0, ge=0.5, le=3.0)
+    dual_bottom_offset_x: float = Field(default=0.0, ge=-50.0, le=50.0)
+    dual_bottom_offset_y: float = Field(default=0.0, ge=-50.0, le=50.0)
+    dual_edge_shadow: bool = Field(default=True)
+    dual_edge_border_px: int = Field(default=0, ge=0, le=20)
+    dual_edge_border_color: str = Field(default="#f8fafc")
+    dual_top_brightness: float = Field(default=0.0, ge=-0.7, le=0.5)
+    dual_bottom_brightness: float = Field(default=0.0, ge=-0.7, le=0.5)
+    dual_top_filter: str = Field(default="original")
+    dual_bottom_filter: str = Field(default="original")
 
 
 class LyricsResult(BaseModel):
