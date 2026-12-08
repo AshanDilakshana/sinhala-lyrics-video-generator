@@ -14,6 +14,10 @@ import {
   PreviewWindowMode,
   openExternalPreviewWindow,
 } from "../components/PreviewPopoutPortal";
+import VideoTemplatesPanel, {
+  VideoFrameLayout,
+  VideoTemplatePreset,
+} from "../components/VideoTemplatesPanel";
 import { API_BASE } from "../lib/apiBase";
 import {
   PROJECT_STORAGE_KEY,
@@ -33,6 +37,7 @@ import {
   FolderOpen,
   Globe,
   Keyboard,
+  LayoutGrid,
   Loader2,
   Maximize2,
   MessageSquareQuote,
@@ -69,7 +74,7 @@ import {
 const STARRED_FONTS_STORAGE_KEY = "tiktok_studio_starred_fonts_v1";
 
 type SongSourceMode = "url" | "upload";
-type SidebarTab = "media" | "audio" | "captions" | "fonts" | "effects" | "export" | "videos";
+type SidebarTab = "media" | "templates" | "audio" | "captions" | "fonts" | "effects" | "export" | "videos";
 type TimelineViewMode = "visual" | "list";
 type StylePreset =
   | "rw_aesthetic_sinhala"
@@ -155,10 +160,7 @@ const LYRIC_DISPLAY_STYLE_GROUPS: {
     ],
   },
 ];
-type FrameLayout =
-  | "rounded_square_card"
-  | "rounded_portrait_card"
-  | "fullscreen_vertical";
+type FrameLayout = VideoFrameLayout;
 type ColorGradePreset =
   | "golden_sunset"
   | "moody_cinema"
@@ -4872,6 +4874,12 @@ export default function TikTokLyricsVideoEditor() {
       badge: visualClips.length > 0 ? String(visualClips.length) : undefined,
     },
     {
+      id: "templates",
+      icon: <LayoutGrid className="h-4 w-4" />,
+      label: "Templates",
+      badge: "New",
+    },
+    {
       id: "audio",
       icon: <Music className="h-4 w-4" />,
       label: "Song & Audio",
@@ -4934,6 +4942,23 @@ export default function TikTokLyricsVideoEditor() {
     setSelectedRenderedVideoUrl(streamUrl);
     setSelectedRenderedVideoLabel(label);
     setActivePreviewTab("rendered");
+  };
+
+  const handleApplyVideoTemplate = (tpl: VideoTemplatePreset, frameOnly: boolean) => {
+    setFrameLayout(tpl.frameLayout);
+    setCornerRadius(tpl.cornerRadius);
+    if (!frameOnly) {
+      setColorGrade(tpl.colorGrade);
+      setStylePreset(tpl.stylePreset);
+      setLyricTransition(tpl.lyricTransition);
+      setBrightness(tpl.brightness);
+      setContrast(tpl.contrast);
+      setSaturation(tpl.saturation);
+      setVignette(tpl.vignette);
+      setTextPosYPercent(tpl.textPosYPercent);
+    }
+    setActivePreviewTab("canvas");
+    showToast(`Applied "${tpl.name}" template${frameOnly ? " (frame only)" : ""}`);
   };
 
   const WORKFLOW_STEPS: { num: number; label: string; done: boolean; tab: SidebarTab }[] = [
@@ -5019,7 +5044,12 @@ export default function TikTokLyricsVideoEditor() {
     stylePreset === "capcut_white_pop" ||
     stylePreset === "neon_cyan";
 
-  const referenceRenderWidth = frameLayout === "fullscreen_vertical" ? 1080 : 920;
+  const referenceRenderWidth =
+    frameLayout === "fullscreen_vertical" || frameLayout === "cinema_widescreen"
+      ? 1080
+      : frameLayout === "polaroid_cinema" || frameLayout === "neon_glow_frame"
+        ? 900
+        : 920;
   const liveCanvasScale =
     previewCardWidth > 0
       ? previewCardWidth / referenceRenderWidth
@@ -5072,7 +5102,7 @@ export default function TikTokLyricsVideoEditor() {
       ? liveCaptionGlowShadow.replace(/,\s*$/, "") || "none"
       : `${liveCaptionGlowShadow}${baseCaptionShadow}`;
   const liveCaptionPaddingInline =
-    frameLayout === "fullscreen_vertical"
+    frameLayout === "fullscreen_vertical" || frameLayout === "cinema_widescreen"
       ? Math.max(12, Math.round(110 * liveCanvasScale))
       : Math.max(4, Math.round(30 * liveCanvasScale));
   const liveCaptionTopPct =
@@ -5357,6 +5387,14 @@ export default function TikTokLyricsVideoEditor() {
             <div className="mb-4">
               <InlineAlert message={uiError} onDismiss={() => setUiError(null)} />
             </div>
+          )}
+
+          {/* TAB 1B: VIDEO TEMPLATES GALLERY */}
+          {activeSidebarTab === "templates" && (
+            <VideoTemplatesPanel
+              activeFrameLayout={frameLayout}
+              onSelectTemplate={handleApplyVideoTemplate}
+            />
           )}
 
           {/* TAB 1: MEDIA & VIDEO LOOP TOOLS */}
@@ -7749,13 +7787,22 @@ export default function TikTokLyricsVideoEditor() {
                     className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-zinc-100"
                   >
                     <option value="rounded_square_card">
-                      9:16 Black Canvas + Rounded Square Card (The_Black Hart)
+                      Classic Black Card (1:1 Rounded Square)
+                    </option>
+                    <option value="polaroid_cinema">
+                      Polaroid Film Frame (Ivory Mat + Cinema)
+                    </option>
+                    <option value="neon_glow_frame">
+                      Neon Glow Frame (4:5 Cyan-Rose Halo)
+                    </option>
+                    <option value="cinema_widescreen">
+                      Cinema Letterbox (Widescreen Gold Bars)
                     </option>
                     <option value="rounded_portrait_card">
-                      9:16 Black Canvas + Rounded 4:5 Portrait Card
+                      Soft Portrait Card (4:5 Rounded)
                     </option>
                     <option value="fullscreen_vertical">
-                      9:16 Fullscreen Vertical (No Black Borders)
+                      Fullscreen Vertical 9:16 (No Borders)
                     </option>
                   </select>
                 </div>
@@ -8692,7 +8739,9 @@ export default function TikTokLyricsVideoEditor() {
                   }}
                   onDragLeave={() => setIsDraggingClip(false)}
                   onDrop={handleDropClips}
-                  className={`relative flex aspect-[9/16] flex-col items-center justify-center overflow-hidden rounded-[22px] border bg-black shadow-2xl transition-all ${
+                  className={`relative flex aspect-[9/16] flex-col items-center justify-center overflow-hidden rounded-[22px] border shadow-2xl transition-all ${
+                    frameLayout === "polaroid_cinema" ? "bg-[#0B0B0E]" : "bg-black"
+                  } ${
                     isDraggingClip ? "border-amber-400 ring-2 ring-amber-400/40" : "border-zinc-800"
                   } ${
                     isDetached
@@ -8710,6 +8759,20 @@ export default function TikTokLyricsVideoEditor() {
                       : undefined
                   }
                 >
+                {frameLayout === "polaroid_cinema" && (
+                  <div
+                    aria-hidden
+                    className="pointer-events-none absolute border border-[#D6D1C6] bg-[#F4F1EA]"
+                    style={{
+                      left: "4.63%",
+                      top: "19.27%",
+                      width: "90.74%",
+                      height: "61.46%",
+                      borderRadius: `${Math.max(4, Math.round(22 * liveCanvasScale))}px`,
+                      boxShadow: "0 18px 40px rgba(0,0,0,0.68)",
+                    }}
+                  />
+                )}
                 <div
                   ref={previewCardRef}
                   onPointerDown={(e) => {
@@ -8749,20 +8812,51 @@ export default function TikTokLyricsVideoEditor() {
                       : "cursor-grab"
                     : ""
                     }`}
-                  style={{
-                    width: frameLayout === "fullscreen_vertical" ? "100%" : "85.185%",
-                    aspectRatio:
-                      frameLayout === "rounded_square_card"
-                        ? "1 / 1"
-                        : frameLayout === "rounded_portrait_card"
-                          ? "4 / 5"
-                          : "9 / 16",
-                    height: frameLayout === "fullscreen_vertical" ? "100%" : "auto",
-                    borderRadius: `${frameLayout === "fullscreen_vertical"
-                      ? 0
-                      : Math.round(cornerRadius * liveCanvasScale)
-                      }px`,
-                  }}
+                  style={
+                    frameLayout === "polaroid_cinema"
+                      ? {
+                          position: "absolute",
+                          left: "8.333%",
+                          top: "21.354%",
+                          width: "83.333%",
+                          aspectRatio: "1 / 1",
+                          borderRadius: `${Math.max(2, Math.round(8 * liveCanvasScale))}px`,
+                          boxShadow: "inset 0 0 0 1px rgba(205,199,188,0.8)",
+                        }
+                      : frameLayout === "neon_glow_frame"
+                        ? {
+                            width: "83.333%",
+                            aspectRatio: "4 / 5",
+                            height: "auto",
+                            borderRadius: `${Math.round(cornerRadius * liveCanvasScale)}px`,
+                            boxShadow:
+                              "0 0 22px rgba(34,211,238,0.55), 0 0 42px rgba(244,63,94,0.4), inset 0 0 0 2px rgba(165,243,252,0.85)",
+                          }
+                        : frameLayout === "cinema_widescreen"
+                          ? {
+                              width: "100%",
+                              aspectRatio: "1080 / 660",
+                              height: "auto",
+                              borderRadius: "0px",
+                              borderTop: "1.5px solid rgba(251,191,36,0.55)",
+                              borderBottom: "1.5px solid rgba(251,191,36,0.55)",
+                            }
+                          : {
+                              width: frameLayout === "fullscreen_vertical" ? "100%" : "85.185%",
+                              aspectRatio:
+                                frameLayout === "rounded_square_card"
+                                  ? "1 / 1"
+                                  : frameLayout === "rounded_portrait_card"
+                                    ? "4 / 5"
+                                    : "9 / 16",
+                              height: frameLayout === "fullscreen_vertical" ? "100%" : "auto",
+                              borderRadius: `${
+                                frameLayout === "fullscreen_vertical"
+                                  ? 0
+                                  : Math.round(cornerRadius * liveCanvasScale)
+                              }px`,
+                            }
+                  }
                 >
                   {previewClipUrl ? (
                     <video

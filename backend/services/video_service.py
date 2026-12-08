@@ -5,10 +5,18 @@ import os
 import shutil
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from backend.config import FONTS_DIR
-from backend.models import ColorGradePreset, FrameLayout, LoopMode, LyricLine, VideoEditConfig, WordTiming
+from backend.models import (
+    ColorGradePreset,
+    FrameLayout,
+    LoopMode,
+    LyricLine,
+    VideoEditConfig,
+    WordTiming,
+    get_frame_layout_geometry,
+)
 from backend.services.hardware_service import get_video_encode_args, get_video_encoder_info
 from backend.services.media_service import get_ffmpeg_binary, get_media_duration
 from backend.services.subtitle_service import watermark_uses_bitmap_overlay
@@ -96,34 +104,111 @@ def create_rounded_card_mask_png(
     corner_radius: int = 48,
 ) -> Tuple[Path, int, int, int, int]:
     """
-    Generate an anti-aliased 1080x1920 RGBA PNG overlay mask that is solid pitch-black
-    (#000000) outside the centered rounded-rectangle video frame and transparent inside.
+    Generate an anti-aliased 1080x1920 RGBA PNG overlay frame/mask for all supported
+    Video Studio templates with transparent interior video cutout.
 
     Returns:
         Tuple[Path, card_w, card_h, pad_x, pad_y]
     """
-    if frame_layout == FrameLayout.ROUNDED_SQUARE_CARD:
-        card_w, card_h = 920, 920
-    elif frame_layout == FrameLayout.ROUNDED_PORTRAIT_CARD:
-        card_w, card_h = 920, 1150
-    else:
-        card_w, card_h = CANVAS_W, CANVAS_H
-
-    pad_x = (CANVAS_W - card_w) // 2
-    pad_y = (CANVAS_H - card_h) // 2
+    card_w, card_h, pad_x, pad_y = get_frame_layout_geometry(frame_layout, CANVAS_W, CANVAS_H)
 
     scale = 2
     hi_w, hi_h = CANVAS_W * scale, CANVAS_H * scale
-    mask_img = Image.new("RGBA", (hi_w, hi_h), (0, 0, 0, 255))
-    draw = ImageDraw.Draw(mask_img)
-
     x0 = pad_x * scale
     y0 = pad_y * scale
     x1 = (pad_x + card_w) * scale
     y1 = (pad_y + card_h) * scale
     r = max(0, corner_radius) * scale
 
-    draw.rounded_rectangle([x0, y0, x1, y1], radius=r, fill=(0, 0, 0, 0))
+    if frame_layout == FrameLayout.POLAROID_CINEMA:
+        mask_img = Image.new("RGBA", (hi_w, hi_h), (11, 11, 14, 255))
+        # Subtle drop shadow under ivory Polaroid mat
+        shadow_layer = Image.new("RGBA", (hi_w, hi_h), (0, 0, 0, 0))
+        shadow_draw = ImageDraw.Draw(shadow_layer)
+        shadow_draw.rounded_rectangle(
+            [50 * scale, (370 + 14) * scale, 1030 * scale, (1550 + 14) * scale],
+            radius=24 * scale,
+            fill=(0, 0, 0, 175),
+        )
+        shadow_layer = shadow_layer.filter(ImageFilter.GaussianBlur(radius=18 * scale))
+        mask_img = Image.alpha_composite(mask_img, shadow_layer)
+
+        draw = ImageDraw.Draw(mask_img)
+        # Ivory Polaroid paper mat
+        draw.rounded_rectangle(
+            [50 * scale, 370 * scale, 1030 * scale, 1550 * scale],
+            radius=22 * scale,
+            fill=(244, 241, 234, 255),
+            outline=(214, 209, 198, 255),
+            width=2 * scale,
+        )
+        # Inner bevel around photo aperture
+        draw.rounded_rectangle(
+            [x0 - 2 * scale, y0 - 2 * scale, x1 + 2 * scale, y1 + 2 * scale],
+            radius=10 * scale,
+            outline=(205, 199, 188, 255),
+            width=3 * scale,
+        )
+        # Transparent video window cutout
+        draw.rounded_rectangle([x0, y0, x1, y1], radius=8 * scale, fill=(0, 0, 0, 0))
+    elif frame_layout == FrameLayout.NEON_GLOW_FRAME:
+        mask_img = Image.new("RGBA", (hi_w, hi_h), (0, 0, 0, 255))
+        glow_layer = Image.new("RGBA", (hi_w, hi_h), (0, 0, 0, 0))
+        gd = ImageDraw.Draw(glow_layer)
+        # Outer ambient cyan & rose dual neon halo
+        gd.arc(
+            [x0 - 4 * scale, y0 - 4 * scale, x0 + 2 * r, y0 + 2 * r],
+            start=180,
+            end=270,
+            fill=(34, 211, 238, 235),
+            width=12 * scale,
+        )
+        gd.line([(x0, y0 + r), (x0, (y0 + y1) // 2)], fill=(34, 211, 238, 235), width=12 * scale)
+        gd.line([(x0 + r, y0), ((x0 + x1) // 2, y0)], fill=(34, 211, 238, 235), width=12 * scale)
+        gd.rounded_rectangle(
+            [x0 - 2 * scale, y0 - 2 * scale, x1 + 2 * scale, y1 + 2 * scale],
+            radius=r,
+            outline=(244, 63, 94, 210),
+            width=10 * scale,
+        )
+        gd.rounded_rectangle(
+            [x0, y0, x1, y1],
+            radius=r,
+            outline=(34, 211, 238, 225),
+            width=6 * scale,
+        )
+        outer_halo = glow_layer.filter(ImageFilter.GaussianBlur(radius=20 * scale))
+        inner_halo = glow_layer.filter(ImageFilter.GaussianBlur(radius=6 * scale))
+        mask_img = Image.alpha_composite(mask_img, outer_halo)
+        mask_img = Image.alpha_composite(mask_img, inner_halo)
+
+        draw = ImageDraw.Draw(mask_img)
+        draw.rounded_rectangle(
+            [x0, y0, x1, y1],
+            radius=r,
+            outline=(165, 243, 252, 235),
+            width=4 * scale,
+        )
+        # Keep video interior 100% transparent & crisp
+        cut_pad = 3 * scale
+        draw.rounded_rectangle(
+            [x0 + cut_pad, y0 + cut_pad, x1 - cut_pad, y1 - cut_pad],
+            radius=max(0, r - cut_pad),
+            fill=(0, 0, 0, 0),
+        )
+    elif frame_layout == FrameLayout.CINEMA_WIDESCREEN:
+        mask_img = Image.new("RGBA", (hi_w, hi_h), (0, 0, 0, 255))
+        draw = ImageDraw.Draw(mask_img)
+        # Transparent edge-to-edge widescreen window
+        draw.rectangle([0, y0, hi_w, y1], fill=(0, 0, 0, 0))
+        # Crisp champagne-gold anamorphic hairline borders along top & bottom letterbox bars
+        gold_rgba = (251, 191, 36, 175)
+        draw.rectangle([0, max(0, y0 - 3 * scale), hi_w, y0], fill=gold_rgba)
+        draw.rectangle([0, y1, hi_w, min(hi_h, y1 + 3 * scale)], fill=gold_rgba)
+    else:
+        mask_img = Image.new("RGBA", (hi_w, hi_h), (0, 0, 0, 255))
+        draw = ImageDraw.Draw(mask_img)
+        draw.rounded_rectangle([x0, y0, x1, y1], radius=r, fill=(0, 0, 0, 0))
 
     final_mask = mask_img.resize((CANVAS_W, CANVAS_H), resample=Image.Resampling.LANCZOS)
     final_mask.save(output_png_path, format="PNG")
