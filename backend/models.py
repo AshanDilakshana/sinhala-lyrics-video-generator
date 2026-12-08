@@ -21,6 +21,33 @@ class FrameLayout(str, Enum):
     ROUNDED_SQUARE_CARD = "rounded_square_card"
     ROUNDED_PORTRAIT_CARD = "rounded_portrait_card"
     FULLSCREEN_VERTICAL = "fullscreen_vertical"
+    POLAROID_CINEMA = "polaroid_cinema"
+    NEON_GLOW_FRAME = "neon_glow_frame"
+    CINEMA_WIDESCREEN = "cinema_widescreen"
+
+
+def get_frame_layout_geometry(
+    frame_layout: FrameLayout,
+    canvas_w: int = 1080,
+    canvas_h: int = 1920,
+) -> tuple[int, int, int, int]:
+    """Return `(card_w, card_h, pad_x, pad_y)` for any Video Studio frame template."""
+    if frame_layout == FrameLayout.ROUNDED_SQUARE_CARD:
+        card_w, card_h = 920, 920
+        return card_w, card_h, (canvas_w - card_w) // 2, (canvas_h - card_h) // 2
+    if frame_layout == FrameLayout.ROUNDED_PORTRAIT_CARD:
+        card_w, card_h = 920, 1150
+        return card_w, card_h, (canvas_w - card_w) // 2, (canvas_h - card_h) // 2
+    if frame_layout == FrameLayout.POLAROID_CINEMA:
+        # Centered 980x1180 ivory Polaroid mat (x=50, y=370); 900x900 photo window at (90, 410) with 240px bottom chin
+        return 900, 900, 90, 410
+    if frame_layout == FrameLayout.NEON_GLOW_FRAME:
+        card_w, card_h = 900, 1125
+        return card_w, card_h, (canvas_w - card_w) // 2, (canvas_h - card_h) // 2
+    if frame_layout == FrameLayout.CINEMA_WIDESCREEN:
+        card_w, card_h = canvas_w, 660
+        return card_w, card_h, 0, (canvas_h - card_h) // 2
+    return canvas_w, canvas_h, 0, 0
 
 
 class ColorGradePreset(str, Enum):
