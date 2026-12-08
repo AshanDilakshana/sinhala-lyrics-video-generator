@@ -321,7 +321,7 @@ def generate_ass_subtitles(
         frame_layout, play_res_x, play_res_y
     )
 
-    if frame_layout == FrameLayout.FULLSCREEN_VERTICAL:
+    if frame_layout in (FrameLayout.FULLSCREEN_VERTICAL, FrameLayout.DUAL_PHOTO_OVERLAY):
         lyric_area_top, lyric_area_h = 160, 1600
     else:
         lyric_area_top, lyric_area_h = card_top, card_h
