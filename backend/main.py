@@ -1044,6 +1044,8 @@ async def execute_video_pipeline(
     edit_config: VideoEditConfig,
     is_draft: bool = False,
     source_draft_filename: str = "",
+    dual_top_photo_path: Optional[Path] = None,
+    dual_bottom_photo_path: Optional[Path] = None,
 ) -> JobStatusResponse:
     try:
         _update_job(
@@ -1313,6 +1315,8 @@ async def execute_video_pipeline(
             job_temp_dir=job_temp_dir,
             target_duration=total_duration,
             edit_config=edit_config,
+            dual_top_photo_path=dual_top_photo_path,
+            dual_bottom_photo_path=dual_bottom_photo_path,
         )
 
         effective_export_title = (
@@ -1464,6 +1468,22 @@ async def process_video_endpoint(
     audio_max_duration_sec: float = Form(default=0.0),
     fade_in_out: bool = Form(default=True),
     audio_fade: bool = Form(default=True),
+    dual_top_photo: Optional[UploadFile] = File(default=None),
+    dual_bottom_photo: Optional[UploadFile] = File(default=None),
+    dual_overlay_mask_id: str = Form(default="classic_torn_paper"),
+    dual_top_scale: float = Form(default=1.0),
+    dual_top_offset_x: float = Form(default=0.0),
+    dual_top_offset_y: float = Form(default=0.0),
+    dual_bottom_scale: float = Form(default=1.0),
+    dual_bottom_offset_x: float = Form(default=0.0),
+    dual_bottom_offset_y: float = Form(default=0.0),
+    dual_edge_shadow: bool = Form(default=True),
+    dual_edge_border_px: int = Form(default=0),
+    dual_edge_border_color: str = Form(default="#f8fafc"),
+    dual_top_brightness: float = Form(default=0.0),
+    dual_bottom_brightness: float = Form(default=0.0),
+    dual_top_filter: str = Form(default="original"),
+    dual_bottom_filter: str = Form(default="original"),
     is_draft: bool = Form(default=False),
     source_draft_filename: str = Form(default=""),
     async_mode: bool = Form(default=True),
@@ -1496,6 +1516,18 @@ async def process_video_endpoint(
     saved_song_path: Optional[Path] = None
     if song_file and song_file.filename:
         saved_song_path = await save_uploaded_file(song_file, job_temp_dir, prefix="uploaded_song")
+
+    saved_dual_top_path: Optional[Path] = None
+    if dual_top_photo and dual_top_photo.filename:
+        saved_dual_top_path = await save_uploaded_file(
+            dual_top_photo, job_temp_dir, prefix="dual_top_photo"
+        )
+
+    saved_dual_bottom_path: Optional[Path] = None
+    if dual_bottom_photo and dual_bottom_photo.filename:
+        saved_dual_bottom_path = await save_uploaded_file(
+            dual_bottom_photo, job_temp_dir, prefix="dual_bottom_photo"
+        )
 
     edit_config = VideoEditConfig(
         frame_layout=frame_layout,
@@ -1538,6 +1570,20 @@ async def process_video_endpoint(
         audio_max_duration_sec=audio_max_duration_sec,
         fade_in_out=fade_in_out,
         audio_fade=audio_fade,
+        dual_overlay_mask_id=dual_overlay_mask_id,
+        dual_top_scale=dual_top_scale,
+        dual_top_offset_x=dual_top_offset_x,
+        dual_top_offset_y=dual_top_offset_y,
+        dual_bottom_scale=dual_bottom_scale,
+        dual_bottom_offset_x=dual_bottom_offset_x,
+        dual_bottom_offset_y=dual_bottom_offset_y,
+        dual_edge_shadow=dual_edge_shadow,
+        dual_edge_border_px=dual_edge_border_px,
+        dual_edge_border_color=dual_edge_border_color,
+        dual_top_brightness=dual_top_brightness,
+        dual_bottom_brightness=dual_bottom_brightness,
+        dual_top_filter=dual_top_filter,
+        dual_bottom_filter=dual_bottom_filter,
     )
 
     initial_status = _update_job(
@@ -1570,6 +1616,8 @@ async def process_video_endpoint(
             edit_config=edit_config,
             is_draft=is_draft,
             source_draft_filename=source_draft_filename,
+            dual_top_photo_path=saved_dual_top_path,
+            dual_bottom_photo_path=saved_dual_bottom_path,
         )
         return initial_status
 
@@ -1589,6 +1637,8 @@ async def process_video_endpoint(
         edit_config=edit_config,
         is_draft=is_draft,
         source_draft_filename=source_draft_filename,
+        dual_top_photo_path=saved_dual_top_path,
+        dual_bottom_photo_path=saved_dual_bottom_path,
     )
 
 
