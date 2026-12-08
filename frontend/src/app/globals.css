@@ -2,14 +2,77 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ==========================================================================
+   TikTok Studio Pro — Design System Foundation
+   Surfaces, typography, focus states and form controls shared by every screen.
+   ========================================================================== */
+
 :root {
   color-scheme: dark;
+  --surface-0: #09090b;  /* app background */
+  --surface-1: #111114;  /* panels */
+  --surface-2: #18181c;  /* raised cards / inputs */
+  --border-subtle: rgba(63, 63, 70, 0.7);
+  --accent: #f59e0b;
+  --accent-strong: #fbbf24;
+  --focus-ring: rgba(251, 191, 36, 0.55);
 }
 
-body {
-  background-color: #070709;
-  color: #fafafa;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Sinhala", sans-serif;
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    background-color: var(--surface-0);
+    color: #f4f4f5;
+    font-family: "Segoe UI Variable Text", "Segoe UI", Inter, -apple-system, BlinkMacSystemFont,
+      Roboto, "Noto Sans Sinhala", "Iskoola Pota", sans-serif;
+    font-feature-settings: "cv11", "ss01";
+    text-rendering: optimizeLegibility;
+  }
+
+  h1, h2, h3, h4 {
+    letter-spacing: -0.01em;
+  }
+
+  /* Consistent, accessible keyboard focus everywhere (mouse clicks stay clean) */
+  :where(button, a, [role="button"], summary, label):focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+    border-radius: 0.6rem;
+  }
+
+  :where(button, [role="button"]) {
+    cursor: pointer;
+  }
+
+  :where(button:disabled, [aria-disabled="true"]) {
+    cursor: not-allowed;
+  }
+
+  /* Unified form controls (low specificity so Tailwind utilities still win) */
+  :where(input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="file"]), select, textarea) {
+    transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
+  }
+
+  :where(input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="file"]), select, textarea):focus {
+    outline: none;
+    border-color: rgba(251, 191, 36, 0.7);
+    box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.14);
+  }
+
+  :where(input, textarea)::placeholder {
+    color: #71717a;
+  }
+
+  :where(input[type="checkbox"], input[type="radio"]) {
+    accent-color: var(--accent);
+  }
+
+  select {
+    color-scheme: dark;
+  }
 }
 
 /* Studio custom thin scrollbars */
@@ -19,8 +82,8 @@ body {
 }
 
 *::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
 }
 
 *::-webkit-scrollbar-track {
@@ -28,26 +91,73 @@ body {
 }
 
 *::-webkit-scrollbar-thumb {
-  background-color: rgba(113, 113, 122, 0.45);
+  background-color: rgba(113, 113, 122, 0.4);
+  border: 2px solid transparent;
+  background-clip: padding-box;
   border-radius: 9999px;
 }
 
 *::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(251, 191, 36, 0.65);
+  background-color: rgba(251, 191, 36, 0.6);
 }
 
 /* Sleek studio range input styling */
 input[type="range"] {
   height: 5px;
   border-radius: 9999px;
+  accent-color: var(--accent-strong);
+  cursor: pointer;
+}
+
+@layer components {
+  /* Reusable surface + control primitives */
+  .ui-surface {
+    @apply rounded-2xl border border-zinc-800/80 bg-zinc-900/60;
+  }
+
+  .ui-toolbar {
+    @apply flex items-center rounded-xl border border-zinc-800/90 bg-zinc-900/80 p-0.5;
+  }
+
+  .ui-btn {
+    @apply inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-semibold transition-colors duration-150 disabled:pointer-events-none disabled:opacity-40;
+  }
+
+  .ui-btn-primary {
+    @apply ui-btn bg-amber-400 font-bold text-zinc-950 shadow-sm shadow-amber-500/20 hover:bg-amber-300;
+  }
+
+  .ui-btn-secondary {
+    @apply ui-btn border border-zinc-700/80 bg-zinc-900 text-zinc-200 hover:border-zinc-600 hover:bg-zinc-800 hover:text-white;
+  }
+
+  .ui-btn-ghost {
+    @apply ui-btn text-zinc-300 hover:bg-zinc-800 hover:text-white;
+  }
+
+  .ui-btn-danger {
+    @apply ui-btn border border-rose-500/40 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25;
+  }
+
+  .ui-icon-btn {
+    @apply inline-flex h-8 w-8 items-center justify-center rounded-lg text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-white disabled:pointer-events-none disabled:opacity-35;
+  }
+
+  .ui-chip {
+    @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-semibold;
+  }
+
+  .ui-divider-v {
+    @apply mx-1 h-5 w-px shrink-0 bg-zinc-800;
+  }
 }
 
 .nle-stage-grid {
-  background-color: #070709;
+  background-color: #08080a;
   background-image:
-    radial-gradient(rgba(255, 255, 255, 0.055) 1px, transparent 1px),
-    radial-gradient(circle at 50% 35%, rgba(251, 191, 36, 0.045), transparent 65%);
-  background-size: 20px 20px, 100% 100%;
+    radial-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 1px),
+    radial-gradient(circle at 50% 35%, rgba(251, 191, 36, 0.035), transparent 65%);
+  background-size: 22px 22px, 100% 100%;
 }
 
 .tabular-timecode {
@@ -66,6 +176,33 @@ input[type="range"] {
   }
 }
 
+@keyframes toastIn {
+  0% {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 .animate-studio-pop {
   animation: subtlePop 180ms ease-out;
+}
+
+.animate-toast-in {
+  animation: toastIn 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* Respect OS "reduce motion" preference */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

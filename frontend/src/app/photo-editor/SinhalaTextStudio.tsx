@@ -711,42 +711,42 @@ export default function SinhalaTextStudio({ showToast }: SinhalaTextStudioProps)
   return (
     <div className="flex flex-1 flex-col lg:flex-row lg:overflow-hidden">
       {/* LEFT INSPECTOR SIDEBAR */}
-      <aside className="flex w-full shrink-0 flex-col border-b border-zinc-800 bg-zinc-900/70 lg:w-[375px] lg:border-b-0 lg:border-r">
-        <div className="grid grid-cols-3 gap-1 border-b border-zinc-800 bg-zinc-950/70 p-2">
+      <aside className="flex w-full shrink-0 flex-col border-b border-zinc-800/80 bg-zinc-900/40 lg:w-[375px] lg:border-b-0 lg:border-r">
+        <div className="grid grid-cols-3 gap-1 border-b border-zinc-800/80 bg-zinc-950/80 p-1.5">
           <button
             type="button"
             onClick={() => setActiveTab("text")}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition ${
+            className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition-colors ${
               activeTab === "text"
-                ? "bg-amber-400 text-black shadow"
-                : "text-zinc-400 hover:bg-zinc-800 hover:text-white"
+                ? "bg-zinc-800 text-white shadow-sm"
+                : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
             }`}
           >
-            <Type className="h-3.5 w-3.5" />
+            <Type className={`h-3.5 w-3.5 ${activeTab === "text" ? "text-amber-400" : ""}`} />
             Sinhala Text
           </button>
           <button
             type="button"
             onClick={() => setActiveTab("fonts")}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition ${
+            className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition-colors ${
               activeTab === "fonts"
-                ? "bg-amber-400 text-black shadow"
-                : "text-zinc-400 hover:bg-zinc-800 hover:text-white"
+                ? "bg-zinc-800 text-white shadow-sm"
+                : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
             }`}
           >
-            <Sparkles className="h-3.5 w-3.5" />
+            <Sparkles className={`h-3.5 w-3.5 ${activeTab === "fonts" ? "text-amber-400" : ""}`} />
             Fonts ({installedFonts.length})
           </button>
           <button
             type="button"
             onClick={() => setActiveTab("photo")}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition ${
+            className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition-colors ${
               activeTab === "photo"
-                ? "bg-amber-400 text-black shadow"
-                : "text-zinc-400 hover:bg-zinc-800 hover:text-white"
+                ? "bg-zinc-800 text-white shadow-sm"
+                : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
             }`}
           >
-            <Sliders className="h-3.5 w-3.5" />
+            <Sliders className={`h-3.5 w-3.5 ${activeTab === "photo" ? "text-amber-400" : ""}`} />
             Photo &amp; AI
           </button>
         </div>
@@ -1448,10 +1448,10 @@ export default function SinhalaTextStudio({ showToast }: SinhalaTextStudioProps)
       </aside>
 
       {/* CENTER INTERACTIVE LIVE PHOTO + SINHALA CALLIGRAPHY STAGE */}
-      <main className="relative flex flex-1 flex-col items-center justify-between bg-[radial-gradient(circle_at_center,rgba(39,39,42,0.55)_0%,rgba(9,9,11,1)_75%)] p-4">
-        <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-zinc-800 bg-zinc-950/85 px-3 py-1.5 text-[11px] text-zinc-300 shadow">
-          <span className="font-bold text-amber-300">
-            Sinhala Text Studio • HarfBuzz Calligraphy Export
+      <main className="nle-stage-grid relative flex flex-1 flex-col items-center justify-between p-4">
+        <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-zinc-800/80 bg-zinc-900/80 px-3 py-1.5 text-[11px] text-zinc-300 shadow backdrop-blur-md">
+          <span className="font-semibold text-amber-300">
+            Sinhala Text Studio · HarfBuzz Calligraphy Export
           </span>
           <span className="text-zinc-600">•</span>
           <span className="inline-flex items-center gap-1 text-zinc-400">
@@ -1647,7 +1647,7 @@ export default function SinhalaTextStudio({ showToast }: SinhalaTextStudioProps)
       </main>
 
       {/* RIGHT LAYERS & EXPORT PANEL */}
-      <aside className="flex w-full shrink-0 flex-col justify-between border-t border-zinc-800 bg-zinc-900/70 p-4 lg:w-[270px] lg:border-l lg:border-t-0">
+      <aside className="flex w-full shrink-0 flex-col justify-between border-t border-zinc-800/80 bg-zinc-900/40 p-4 lg:w-[272px] lg:border-l lg:border-t-0">
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-zinc-400">

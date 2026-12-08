@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { X } from "lucide-react";
 import { API_BASE } from "../lib/apiBase";
 
 interface ComponentVariant {
@@ -126,6 +128,15 @@ export default function ComponentsManager() {
     };
   }, [catalog?.download?.active, fetchCatalog]);
 
+  useEffect(() => {
+    if (!modalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setModalOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [modalOpen]);
+
   const handleConfirmDownload = async (item: AIComponentItem) => {
     setActionError(null);
     setConfirmingId(null);
@@ -199,12 +210,12 @@ export default function ComponentsManager() {
             ? "All optional AI components are installed locally"
             : "Optional AI models available — click to inspect sizes and download with permission"
         }
-        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-bold transition ${
+        className={`ui-chip h-7 transition-colors ${
           isDownloading
             ? "border-cyan-400/70 bg-cyan-500/20 text-cyan-200 animate-pulse"
             : allInstalled
             ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
-            : "border-amber-400/70 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
+            : "border-amber-400/60 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
         }`}
       >
         <span
@@ -223,64 +234,72 @@ export default function ComponentsManager() {
           : `AI Models (${installedCount}/${totalCount})`}
       </button>
 
-      {/* Non-intrusive first-launch notice when optional AI models are missing (never auto-downloads) */}
-      {showMissingBanner && (
-        <div className="fixed bottom-4 right-4 z-[90] max-w-sm rounded-2xl border border-amber-500/40 bg-zinc-950/95 p-4 shadow-2xl backdrop-blur">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <div className="text-xs font-extrabold text-amber-300">
-                Optional AI Models Available
+      {/* Non-intrusive first-launch notice rendered in document.body portal (never trapped by header backdrop-blur) */}
+      {showMissingBanner &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div className="fixed bottom-4 right-4 z-[9990] max-w-sm rounded-2xl border border-amber-500/40 bg-zinc-950/95 p-4 shadow-2xl backdrop-blur">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="text-xs font-extrabold text-amber-300">
+                  Optional AI Models Available
+                </div>
+                <p className="mt-1 text-[11px] leading-relaxed text-zinc-300">
+                  {catalog?.missing_count} optional AI component
+                  {catalog?.missing_count === 1 ? " is" : "s are"} not downloaded yet.
+                  Nothing downloads automatically — you decide when to use your data.
+                </p>
               </div>
-              <p className="mt-1 text-[11px] leading-relaxed text-zinc-300">
-                {catalog?.missing_count} optional AI component
-                {catalog?.missing_count === 1 ? " is" : "s are"} not downloaded yet.
-                Nothing downloads automatically — you decide when to use your data.
-              </p>
+              <button
+                type="button"
+                onClick={dismissBanner}
+                className="rounded-md px-1.5 py-0.5 text-xs text-zinc-400 hover:bg-zinc-800 hover:text-white"
+                aria-label="Dismiss"
+              >
+                ✕
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={dismissBanner}
-              className="rounded-md px-1.5 py-0.5 text-xs text-zinc-400 hover:bg-zinc-800 hover:text-white"
-              aria-label="Dismiss"
-            >
-              ✕
-            </button>
-          </div>
-          <div className="mt-3 flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                dismissBanner();
-                setModalOpen(true);
-              }}
-              className="rounded-lg bg-amber-500 px-3 py-1.5 text-[11px] font-bold text-zinc-950 transition hover:bg-amber-400"
-            >
-              View Downloads
-            </button>
-            <button
-              type="button"
-              onClick={dismissBanner}
-              className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-[11px] font-semibold text-zinc-300 transition hover:bg-zinc-800"
-            >
-              Skip for Now
-            </button>
-          </div>
-        </div>
-      )}
+            <div className="mt-3 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  dismissBanner();
+                  setModalOpen(true);
+                }}
+                className="rounded-lg bg-amber-500 px-3 py-1.5 text-[11px] font-bold text-zinc-950 transition hover:bg-amber-400"
+              >
+                View Downloads
+              </button>
+              <button
+                type="button"
+                onClick={dismissBanner}
+                className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-[11px] font-semibold text-zinc-300 transition hover:bg-zinc-800"
+              >
+                Skip for Now
+              </button>
+            </div>
+          </div>,
+          document.body
+        )}
 
-      {modalOpen && (
-        <div
-          className="fixed inset-0 z-[105] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
-          onClick={() => setModalOpen(false)}
-        >
+      {modalOpen &&
+        typeof document !== "undefined" &&
+        createPortal(
           <div
-            className="w-full max-w-xl rounded-2xl border border-zinc-700/80 bg-zinc-900 p-5 text-zinc-100 shadow-2xl"
+            role="dialog"
+            aria-modal="true"
+            aria-label="AI Engine and Optional Downloads"
+            className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+            onClick={() => setModalOpen(false)}
+          >
+          <div
+            className="w-full max-w-xl rounded-2xl border border-zinc-800 bg-zinc-950 p-5 text-zinc-100 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header */}
             <div className="flex items-start justify-between gap-3 border-b border-zinc-800 pb-3">
               <div>
-                <h2 className="text-base font-extrabold tracking-tight text-white">
+                <h2 className="text-base font-bold tracking-tight text-white">
                   AI Engine &amp; Optional Downloads
                 </h2>
                 <p className="mt-0.5 text-xs text-zinc-400">
@@ -290,9 +309,10 @@ export default function ComponentsManager() {
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
-                className="rounded-lg border border-zinc-700 px-2.5 py-1 text-xs font-semibold text-zinc-300 hover:bg-zinc-800"
+                aria-label="Close AI Engine downloads dialog"
+                className="ui-icon-btn border border-zinc-800 bg-zinc-900"
               >
-                Close
+                <X className="h-4 w-4" />
               </button>
             </div>
 
@@ -402,7 +422,7 @@ export default function ComponentsManager() {
                             setActionError(null);
                             setConfirmingId(item.id);
                           }}
-                          className="shrink-0 rounded-lg bg-amber-500 px-3 py-1.5 text-[11px] font-extrabold text-zinc-950 transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
+                          className="ui-btn-primary h-7 shrink-0 px-3 text-[11px]"
                         >
                           {isThisDownloading ? "Downloading..." : `Download (${sizeLabel})`}
                         </button>
@@ -459,14 +479,14 @@ export default function ComponentsManager() {
                           <button
                             type="button"
                             onClick={() => handleConfirmDownload(item)}
-                            className="rounded-lg bg-emerald-500 px-3 py-1.5 text-[11px] font-extrabold text-zinc-950 transition hover:bg-emerald-400"
+                            className="ui-btn h-7 bg-emerald-500 px-3 text-[11px] font-bold text-zinc-950 hover:bg-emerald-400"
                           >
                             Allow &amp; Download ({sizeLabel})
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmingId(null)}
-                            className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-[11px] font-semibold text-zinc-300 transition hover:bg-zinc-800"
+                            className="ui-btn-secondary h-7 px-3 text-[11px]"
                           >
                             Cancel
                           </button>
@@ -478,8 +498,9 @@ export default function ComponentsManager() {
               })}
             </div>
           </div>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
     </>
   );
 }

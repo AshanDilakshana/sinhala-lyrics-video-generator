@@ -452,21 +452,231 @@ async def _fetch_tiktok_via_api_fallback(
         return None
 
 
+async def get_video_stream_info(video_path: Path) -> Dict[str, Any]:
+    """
+    Probe display dimensions (respecting 90/270-degree rotation metadata), codec name, and FPS
+    using `ffprobe`. Returns `{"width": int, "height": int, "codec": str, "fps": float}`.
+    """
+    ffprobe_bin = get_ffprobe_binary()
+    if not ffprobe_bin or not video_path.exists():
+        return {"width": 0, "height": 0, "codec": "", "fps": 0.0}
+
+    cmd = [
+        ffprobe_bin,
+        "-v",
+        "error",
+        "-select_streams",
+        "v:0",
+        "-show_entries",
+        "stream=width,height,codec_name,avg_frame_rate,side_data_list:stream_tags=rotate",
+        "-of",
+        "json",
+        str(video_path),
+    ]
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, _ = await proc.communicate()
+        if proc.returncode != 0 or not stdout:
+            return {"width": 0, "height": 0, "codec": "", "fps": 0.0}
+
+        data = json.loads(stdout.decode("utf-8", errors="replace"))
+        streams = data.get("streams") or []
+        if not streams:
+            return {"width": 0, "height": 0, "codec": "", "fps": 0.0}
+
+        st = streams[0]
+        width = int(st.get("width") or 0)
+        height = int(st.get("height") or 0)
+        codec = str(st.get("codec_name") or "").strip().lower()
+
+        fps = 0.0
+        rate_str = str(st.get("avg_frame_rate") or "").strip()
+        if "/" in rate_str:
+            num_s, den_s = rate_str.split("/", 1)
+            try:
+                num, den = float(num_s), float(den_s)
+                if den > 0:
+                    fps = round(num / den, 2)
+            except ValueError:
+                pass
+
+        rot = 0
+        tags = st.get("tags") or {}
+        if "rotate" in tags:
+            try:
+                rot = int(float(str(tags["rotate"])))
+            except ValueError:
+                rot = 0
+        if rot == 0:
+            for sd in st.get("side_data_list") or []:
+                if isinstance(sd, dict) and "rotation" in sd:
+                    try:
+                        rot = int(float(str(sd["rotation"])))
+                        break
+                    except ValueError:
+                        pass
+
+        if abs(rot) % 180 == 90 and width > 0 and height > 0:
+            width, height = height, width
+
+        return {"width": width, "height": height, "codec": codec, "fps": fps}
+    except Exception as exc:
+        logger.debug("ffprobe stream inspect failed for %s: %s", video_path, exc)
+        return {"width": 0, "height": 0, "codec": "", "fps": 0.0}
+
+
+async def ensure_downloaded_video_quality(
+    video_path: Path,
+    target_quality: Optional[int],
+    progress_cb: Optional[Callable[[int, str], None]] = None,
+) -> Tuple[Path, Dict[str, Any]]:
+    """
+    Ensure a link-downloaded video is browser-safe H.264 MP4 and reaches crisp 1080p
+    (`1080x1920` portrait or `1920x1080` landscape) when `target_quality >= 1080`.
+    Native 1080p+ H.264 MP4 downloads pass through untouched with zero re-encoding.
+    """
+    info = await get_video_stream_info(video_path)
+    width = int(info.get("width") or 0)
+    height = int(info.get("height") or 0)
+    codec = str(info.get("codec") or "").lower()
+
+    if width <= 0 or height <= 0:
+        info["upscaled"] = False
+        return video_path, info
+
+    short_side = min(width, height)
+    is_portrait = height > width
+    is_h264 = codec in ("h264", "avc1")
+    is_mp4 = video_path.suffix.lower() == ".mp4"
+
+    needs_upscale = bool(target_quality and target_quality >= 1080 and short_side < target_quality)
+    needs_transcode = (not is_h264) or (not is_mp4)
+
+    if not needs_upscale and not needs_transcode:
+        info["upscaled"] = False
+        return video_path, info
+
+    if progress_cb:
+        msg = (
+            f"Enhancing {short_side}p clip to crisp 1080p Full HD..."
+            if needs_upscale
+            else "Normalizing video stream to browser-safe H.264 MP4..."
+        )
+        progress_cb(90, msg)
+
+    from backend.services.hardware_service import get_video_encode_args
+
+    ffmpeg_bin = get_ffmpeg_binary()
+    out_path = video_path.with_name(f"{video_path.stem}_1080p.mp4")
+
+    vf_args: List[str] = []
+    if needs_upscale:
+        scale_expr = (
+            f"scale={target_quality}:-2:flags=lanczos,unsharp=3:3:0.35:3:3:0.0"
+            if is_portrait
+            else f"scale=-2:{target_quality}:flags=lanczos,unsharp=3:3:0.35:3:3:0.0"
+        )
+        vf_args = ["-vf", scale_expr]
+
+    async def _run_encode(force_cpu: bool) -> Tuple[int, str]:
+        enc_args = get_video_encode_args(quality="final", force_cpu=force_cpu)
+        cmd = [
+            ffmpeg_bin,
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            str(video_path),
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a:0?",
+            *vf_args,
+            *enc_args,
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-movflags",
+            "+faststart",
+            str(out_path),
+        ]
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        _, stderr = await proc.communicate()
+        return proc.returncode or 0, stderr.decode("utf-8", errors="replace")
+
+    rc, err_msg = await _run_encode(force_cpu=False)
+    if rc != 0:
+        logger.warning("Hardware 1080p normalization failed (%s); retrying on CPU libx264.", err_msg.strip()[:200])
+        rc, err_msg = await _run_encode(force_cpu=True)
+
+    if rc != 0 or not out_path.exists() or out_path.stat().st_size < 1024:
+        logger.warning("1080p normalization fallback triggered (%s); keeping original file.", err_msg.strip()[:200])
+        if out_path.exists():
+            try:
+                out_path.unlink()
+            except Exception:
+                pass
+        info["upscaled"] = False
+        return video_path, info
+
+    out_info = await get_video_stream_info(out_path)
+    out_info["upscaled"] = needs_upscale
+    if out_path.resolve() != video_path.resolve() and video_path.exists():
+        try:
+            video_path.unlink()
+        except Exception:
+            pass
+    return out_path, out_info
+
+
+def _build_ytdlp_video_format(max_height: Optional[int]) -> Tuple[str, List[str]]:
+    """
+    Build orientation-aware yt-dlp format selector & sort order supporting both
+    landscape (height<=N) and vertical 9:16 portrait (width<=N) 1080p streams.
+    """
+    if max_height and max_height > 0:
+        fmt_selector = (
+            f"(bestvideo[height<={max_height}][width>=height]/"
+            f"bestvideo[width<={max_height}][height>width]/"
+            f"bestvideo[height<={max_height}])+bestaudio/"
+            f"best[height<={max_height}][width>=height]/"
+            f"best[width<={max_height}][height>width]/"
+            f"best[height<={max_height}]/"
+            f"bestvideo+bestaudio/best"
+        )
+        fmt_sort = [f"res:{max_height}", "fps", "vcodec:h264", "acodec:aac", "ext:mp4:m4a"]
+    else:
+        fmt_selector = "bestvideo+bestaudio/best"
+        fmt_sort = ["res", "fps", "vcodec:h264", "acodec:aac", "ext:mp4:m4a"]
+    return fmt_selector, fmt_sort
+
+
 async def probe_video_qualities(url: str) -> Dict[str, Any]:
     """
     Fast metadata-only probe returning available video resolutions (without downloading)
-    for TikTok / YouTube / direct video links so the UI can show a quality dropdown.
+    for TikTok / YouTube / direct video links, defaulting to 1080p Full HD first.
     """
     clean_target = (url or "").strip()
     if not clean_target.startswith(("http://", "https://")):
         return {
             "title": "",
-            "qualities": [{"value": "best", "label": "✨ Best Available (Auto)"}],
+            "qualities": [
+                {"value": "1080", "label": "1080p Full HD (Default)"},
+                {"value": "best", "label": "Best Available (Original)"},
+            ],
         }
 
-    qualities: List[Dict[str, str]] = [
-        {"value": "best", "label": "✨ Best Available (Auto)"}
-    ]
+    qualities: List[Dict[str, str]] = []
     title = ""
 
     if "tiktok.com" in clean_target.lower():
@@ -483,14 +693,13 @@ async def probe_video_qualities(url: str) -> Dict[str, Any]:
                         title = str(data.get("title") or "").strip()
                         hd_size = int(data.get("hd_size") or 0)
                         sd_size = int(data.get("size") or 0)
-                        if data.get("hdplay"):
-                            sz_txt = f" (~{hd_size / (1024 * 1024):.1f} MB)" if hd_size > 0 else ""
-                            qualities.append({"value": "1080", "label": f"🎬 HD Original{sz_txt}"})
+                        hd_sz_txt = f" (~{hd_size / (1024 * 1024):.1f} MB)" if hd_size > 0 else ""
+                        qualities.append({"value": "1080", "label": f"1080p Full HD{hd_sz_txt}"})
+                        qualities.append({"value": "best", "label": "Best Available (Original)"})
                         if data.get("play"):
-                            sz_txt = f" (~{sd_size / (1024 * 1024):.1f} MB)" if sd_size > 0 else ""
-                            qualities.append({"value": "540", "label": f"📱 Standard SD{sz_txt}"})
-                        if len(qualities) > 1:
-                            return {"title": title, "qualities": qualities}
+                            sd_sz_txt = f" (~{sd_size / (1024 * 1024):.1f} MB)" if sd_size > 0 else ""
+                            qualities.append({"value": "540", "label": f"540p Standard SD{sd_sz_txt}"})
+                        return {"title": title, "qualities": qualities}
         except Exception:
             pass
 
@@ -520,20 +729,29 @@ async def probe_video_qualities(url: str) -> Dict[str, Any]:
                 if sz > best_audio_bytes:
                     best_audio_bytes = sz
 
-        height_map: Dict[int, int] = {}
+        res_map: Dict[int, int] = {}
         for f in formats:
             vcodec = f.get("vcodec")
             h = f.get("height")
+            w = f.get("width")
             if not h or vcodec in (None, "none"):
                 continue
             h_int = int(h)
-            if h_int < 144:
+            w_int = int(w) if w else 0
+            # Use the short edge so vertical 1080x1920 videos map accurately to 1080p!
+            short_edge = min(w_int, h_int) if w_int > 0 else h_int
+            if short_edge < 144:
                 continue
             sz = int(f.get("filesize") or f.get("filesize_approx") or 0)
             if sz > 0 and f.get("acodec") in (None, "none") and best_audio_bytes > 0:
                 sz += best_audio_bytes
-            if h_int not in height_map or sz > height_map[h_int]:
-                height_map[h_int] = sz
+            if short_edge not in res_map or sz > res_map[short_edge]:
+                res_map[short_edge] = sz
+
+        sz_1080 = res_map.get(1080, 0)
+        sz_1080_txt = f" (~{sz_1080 / (1024 * 1024):.1f} MB)" if sz_1080 > 0 else ""
+        qualities.append({"value": "1080", "label": f"1080p Full HD{sz_1080_txt}"})
+        qualities.append({"value": "best", "label": "Best Available (Original)"})
 
         tag_names = {
             2160: "4K UHD",
@@ -544,23 +762,26 @@ async def probe_video_qualities(url: str) -> Dict[str, Any]:
             360: "Low",
             240: "240p",
         }
-        for h_val in sorted(height_map.keys(), reverse=True):
-            if h_val not in (2160, 1440, 1080, 720, 480, 360, 240) and h_val < 300:
+        for r_val in sorted(res_map.keys(), reverse=True):
+            if r_val == 1080:
                 continue
-            sz = height_map[h_val]
+            if r_val not in (2160, 1440, 720, 480, 360, 240) and r_val < 300:
+                continue
+            sz = res_map[r_val]
             sz_txt = f" (~{sz / (1024 * 1024):.1f} MB)" if sz > 0 else ""
-            tag = tag_names.get(h_val, f"{h_val}p")
-            label = f"{h_val}p {tag}{sz_txt}" if tag != f"{h_val}p" else f"{h_val}p{sz_txt}"
-            qualities.append({"value": str(h_val), "label": label})
+            tag = tag_names.get(r_val, f"{r_val}p")
+            label = f"{r_val}p {tag}{sz_txt}" if tag != f"{r_val}p" else f"{r_val}p{sz_txt}"
+            qualities.append({"value": str(r_val), "label": label})
     except Exception as exc:
         logger.debug("Quality probe fallback for %s: %s", clean_target, exc)
 
-    if len(qualities) == 1:
+    if not qualities:
         qualities.extend([
-            {"value": "1080", "label": "🎬 1080p Full HD"},
-            {"value": "720", "label": "📺 720p HD"},
-            {"value": "480", "label": "📱 480p SD"},
-            {"value": "360", "label": "⚡ 360p Fast"},
+            {"value": "1080", "label": "1080p Full HD (Default)"},
+            {"value": "best", "label": "Best Available (Original)"},
+            {"value": "720", "label": "720p HD"},
+            {"value": "480", "label": "480p SD"},
+            {"value": "360", "label": "360p Fast"},
         ])
 
     return {"title": title, "qualities": qualities}
@@ -589,8 +810,11 @@ async def download_media_from_url(
     if progress_cb:
         progress_cb(5, "Resolving video link...")
 
-    # For TikTok URLs, try our fast TikTok Music/Video extractor first so even TikTok
-    # photo-mode posts and short vt.tiktok.com links work without challenge blocks!
+    tk_candidate: Optional[Tuple[Path, Dict[str, Any]]] = None
+    tk_short_side = 0
+
+    # For TikTok URLs, try fast TikTok API extractor first (handles photo-mode & vt.tiktok links).
+    # For video downloads targeting >=720p, verify resolution; if tikwm only returned SD, compare with yt-dlp!
     if is_tiktok:
         tk_result = await _fetch_tiktok_via_api_fallback(
             tiktok_url=clean_target,
@@ -601,9 +825,18 @@ async def download_media_from_url(
             max_height=max_height,
         )
         if tk_result is not None:
-            return tk_result
+            if audio_only or (max_height is not None and max_height <= 540):
+                return tk_result
+            tk_path, tk_meta = tk_result
+            tk_info = await get_video_stream_info(tk_path)
+            tk_short_side = min(int(tk_info.get("width") or 0), int(tk_info.get("height") or 0))
+            target_thresh = max_height if (max_height and max_height > 0) else 1080
+            if tk_short_side >= target_thresh:
+                return tk_result
+            tk_candidate = tk_result
 
-    output_template = str(job_temp_dir / f"{prefix}.%(ext)s")
+    dl_prefix = f"{prefix}_ydl" if tk_candidate is not None else prefix
+    output_template = str(job_temp_dir / f"{dl_prefix}.%(ext)s")
     ffmpeg_bin = get_ffmpeg_binary()
 
     base_headers = {
@@ -615,18 +848,11 @@ async def download_media_from_url(
         "Accept-Language": "en-US,en;q=0.9",
     }
 
+    format_sort: Optional[List[str]] = None
     if audio_only:
         fmt_selector = "bestaudio[ext=m4a]/bestaudio/best[ext=mp4]/best"
-    elif max_height and max_height > 0:
-        fmt_selector = (
-            f"bestvideo[height<={max_height}][ext=mp4]+bestaudio[ext=m4a]/"
-            f"best[height<={max_height}][ext=mp4]/"
-            f"bestvideo[height<={max_height}]+bestaudio/"
-            f"best[height<={max_height}]/"
-            f"best[ext=mp4]/best"
-        )
     else:
-        fmt_selector = "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best"
+        fmt_selector, format_sort = _build_ytdlp_video_format(max_height)
 
     def _ydl_progress_hook(d: Dict[str, Any]) -> None:
         if not progress_cb:
@@ -636,7 +862,7 @@ async def download_media_from_url(
             tot = float(d.get("total_bytes") or d.get("total_bytes_estimate") or 0.0)
             dl = float(d.get("downloaded_bytes") or 0.0)
             if tot > 0:
-                pct = min(92, max(10, int((dl / tot) * 85) + 10))
+                pct = min(88, max(10, int((dl / tot) * 78) + 10))
                 progress_cb(
                     pct,
                     f"Downloading video: {pct}% ({dl / (1024 * 1024):.1f} / {tot / (1024 * 1024):.1f} MB)",
@@ -644,7 +870,7 @@ async def download_media_from_url(
             else:
                 progress_cb(45, f"Downloading video... ({dl / (1024 * 1024):.1f} MB)")
         elif st == "finished":
-            progress_cb(94, "Processing downloaded video...")
+            progress_cb(90, "Merging video & audio streams...")
 
     ydl_opts: Dict[str, Any] = {
         "format": fmt_selector,
@@ -661,12 +887,16 @@ async def download_media_from_url(
     }
     if not audio_only:
         ydl_opts["merge_output_format"] = "mp4"
+        if format_sort:
+            ydl_opts["format_sort"] = format_sort
     if ffmpeg_bin and ffmpeg_bin != "ffmpeg":
-        ydl_opts["ffmpeg_location"] = ffmpeg_bin
+        ff_path = Path(ffmpeg_bin)
+        ydl_opts["ffmpeg_location"] = str(ff_path.parent) if ff_path.is_file() else ffmpeg_bin
 
     def _download() -> Tuple[Path, Dict[str, Any]]:
         last_err: Optional[Exception] = None
-        for attempt_fmt in (fmt_selector, "best"):
+        attempt_formats = (fmt_selector,) if audio_only else (fmt_selector, "bestvideo+bestaudio/best", "best")
+        for attempt_fmt in attempt_formats:
             opts = {**ydl_opts, "format": attempt_fmt}
             try:
                 with yt_dlp.YoutubeDL(opts) as ydl:
@@ -678,7 +908,7 @@ async def download_media_from_url(
                     mp4_candidate = Path(filename).with_suffix(".mp4")
                     matches = [
                         p
-                        for p in job_temp_dir.glob(f"{prefix}.*")
+                        for p in job_temp_dir.glob(f"{dl_prefix}.*")
                         if not p.name.endswith(".part")
                     ]
                     if Path(filename).exists():
@@ -718,6 +948,40 @@ async def download_media_from_url(
                 logger.warning("yt-dlp attempt with format='%s' failed: %s", attempt_fmt, exc)
 
         raise RuntimeError(f"Could not fetch song/video from '{url}': {last_err}")
+
+    if tk_candidate is not None:
+        tk_path, tk_meta = tk_candidate
+        try:
+            ydl_path, ydl_meta = await asyncio.to_thread(_download)
+            ydl_info = await get_video_stream_info(ydl_path)
+            ydl_short_side = min(int(ydl_info.get("width") or 0), int(ydl_info.get("height") or 0))
+            if ydl_short_side > tk_short_side:
+                if not ydl_meta.get("music_url") and tk_meta.get("music_url"):
+                    ydl_meta["music_url"] = tk_meta["music_url"]
+                if not ydl_meta.get("title") and tk_meta.get("title"):
+                    ydl_meta["title"] = tk_meta["title"]
+                if not ydl_meta.get("artist") and tk_meta.get("artist"):
+                    ydl_meta["artist"] = tk_meta["artist"]
+                try:
+                    if tk_path.exists():
+                        tk_path.unlink()
+                except Exception:
+                    pass
+                logger.info(
+                    "Upgraded TikTok fetch via yt-dlp (%dp > %dp): %s",
+                    ydl_short_side,
+                    tk_short_side,
+                    ydl_path,
+                )
+                return ydl_path, ydl_meta
+            if ydl_path.exists():
+                try:
+                    ydl_path.unlink()
+                except Exception:
+                    pass
+        except Exception as exc:
+            logger.debug("TikTok yt-dlp HD check skipped (%s); using TikTok API stream (%dp).", exc, tk_short_side)
+        return tk_path, tk_meta
 
     media_path, metadata = await asyncio.to_thread(_download)
     logger.info("Downloaded media from %s to %s (metadata=%s)", url, media_path, metadata)

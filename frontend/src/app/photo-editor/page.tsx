@@ -1,13 +1,13 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
 import UpdateNotifier from "../../components/UpdateNotifier";
 import ComponentsManager from "../../components/ComponentsManager";
+import BrandBar from "../../components/ui/BrandBar";
+import StudioToast from "../../components/ui/StudioToast";
 import { API_BASE } from "../../lib/apiBase";
 import SinhalaTextStudio from "./SinhalaTextStudio";
 import {
-  ArrowLeft,
   ArrowLeftRight,
   Download,
   Eye,
@@ -1404,89 +1404,63 @@ export default function PhotoEditorPage() {
   const hasAnyEnhanced = Boolean(slot1?.enhancedImg || slot2?.enhancedImg);
 
   return (
-    <div className="flex min-h-screen lg:h-screen flex-col bg-zinc-950 text-zinc-100 lg:overflow-hidden">
-      {/* Floating Toast */}
-      {toast && (
-        <div className="pointer-events-none fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full border border-amber-400/40 bg-zinc-900/95 px-4 py-1.5 text-xs font-semibold text-amber-300 shadow-2xl backdrop-blur">
-          <span className="inline-flex items-center gap-1.5">
-            <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-            {toast}
-          </span>
-        </div>
-      )}
+    <div className="flex min-h-screen lg:h-screen flex-col bg-[#09090b] text-zinc-100 lg:overflow-hidden">
+      {/* Floating Studio Toast */}
+      <StudioToast message={toast} onDismiss={() => setToast(null)} />
 
       {/* TOP STUDIO HEADER BAR */}
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-zinc-800/90 bg-gradient-to-b from-zinc-900/95 to-zinc-950/95 px-4 py-2 shadow-[0_4px_20px_rgba(0,0,0,0.45)] backdrop-blur-md">
-        <div className="flex items-center gap-3">
-          <Link
-            href="/"
-            title="Click logo to switch back to TikTok Video Creator Studio"
-            className="group relative flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-amber-300 via-amber-400 to-orange-500 font-black text-black shadow-lg shadow-amber-500/25 ring-1 ring-amber-200/40 transition hover:scale-105"
-          >
-            TK
-            <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-zinc-950" />
-          </Link>
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-sm font-extrabold tracking-tight text-white sm:text-base">
-                The_Black Hart <span className="text-amber-400">Photo Editor Pro</span>
-              </h1>
-              <ComponentsManager />
-              <UpdateNotifier />
-              {/* Studio Mode Switcher: 2-Photo Overlay vs Single Photo + Sinhala Text */}
-              <div className="inline-flex rounded-xl border border-zinc-700/80 bg-zinc-950 p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setEditorMode("overlay")}
-                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
-                    editorMode === "overlay"
-                      ? "bg-amber-400 text-black shadow"
-                      : "text-zinc-400 hover:text-white"
-                  }`}
-                >
-                  <LayoutGrid className="h-3 w-3" />
-                  Overlay Collage
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEditorMode("sinhala_text")}
-                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
-                    editorMode === "sinhala_text"
-                      ? "bg-amber-400 text-black shadow"
-                      : "text-zinc-400 hover:text-white"
-                  }`}
-                >
-                  <Type className="h-3 w-3" />
-                  Photo + Sinhala Text
-                </button>
-              </div>
-            </div>
-            <p className="text-[11px] text-zinc-400">
-              {editorMode === "overlay"
-                ? "Top + Bottom Transparent Video Overlay • Template Collection • AI Enhance & 4K PNG"
-                : "Upload Any Photo • All Video Editor Sinhala Fonts & Styles • HarfBuzz 4K Export"}
-            </p>
+      <header className="z-30 flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-zinc-800/80 bg-zinc-950 px-3 py-2 sm:px-4">
+        <div className="flex min-w-0 items-center gap-3">
+          <BrandBar online={true} />
+          <div className="hidden items-center gap-1.5 sm:flex">
+            <ComponentsManager />
+            <UpdateNotifier />
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Link
-            href="/"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700/80 bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-zinc-200 transition hover:border-amber-400/60 hover:text-amber-300"
+        {/* Studio Mode Switcher: 2-Photo Overlay vs Single Photo + Sinhala Text */}
+        <div className="ui-toolbar" role="tablist" aria-label="Photo editor mode">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={editorMode === "overlay"}
+            onClick={() => setEditorMode("overlay")}
+            className={`inline-flex h-7 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors ${
+              editorMode === "overlay"
+                ? "bg-zinc-800 text-white shadow-sm"
+                : "text-zinc-400 hover:text-zinc-100"
+            }`}
           >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            Video Editor
-          </Link>
+            <LayoutGrid className={`h-3.5 w-3.5 ${editorMode === "overlay" ? "text-amber-400" : ""}`} />
+            Overlay Collage
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={editorMode === "sinhala_text"}
+            onClick={() => setEditorMode("sinhala_text")}
+            className={`inline-flex h-7 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors ${
+              editorMode === "sinhala_text"
+                ? "bg-zinc-800 text-white shadow-sm"
+                : "text-zinc-400 hover:text-zinc-100"
+            }`}
+          >
+            <Type className={`h-3.5 w-3.5 ${editorMode === "sinhala_text" ? "text-amber-400" : ""}`} />
+            Photo + Sinhala Text
+          </button>
+        </div>
 
+        <div className="flex flex-wrap items-center gap-2">
           {editorMode === "overlay" && (
             <>
-              <div className="inline-flex rounded-xl border border-zinc-800 bg-zinc-900 p-0.5">
+              <div className="ui-toolbar" role="group" aria-label="History">
                 <button
                   type="button"
                   disabled={undoStack.length === 0}
                   onClick={handleUndo}
                   title="Undo (Ctrl+Z)"
-                  className="rounded-lg p-1.5 text-zinc-300 hover:bg-zinc-800 hover:text-white disabled:opacity-35"
+                  aria-label="Undo"
+                  className="ui-icon-btn h-7 w-7"
                 >
                   <Undo2 className="h-3.5 w-3.5" />
                 </button>
@@ -1495,7 +1469,8 @@ export default function PhotoEditorPage() {
                   disabled={redoStack.length === 0}
                   onClick={handleRedo}
                   title="Redo (Ctrl+Y)"
-                  className="rounded-lg p-1.5 text-zinc-300 hover:bg-zinc-800 hover:text-white disabled:opacity-35"
+                  aria-label="Redo"
+                  className="ui-icon-btn h-7 w-7"
                 >
                   <Redo2 className="h-3.5 w-3.5" />
                 </button>
@@ -1509,10 +1484,9 @@ export default function PhotoEditorPage() {
                   onMouseLeave={() => setShowOriginalCompare(false)}
                   onClick={() => setShowOriginalCompare((p) => !p)}
                   title="Toggle or hold to compare Original vs AI Enhanced quality"
-                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
-                    showOriginalCompare
-                      ? "border-sky-400 bg-sky-500/20 text-sky-200"
-                      : "border-zinc-700 bg-zinc-900 text-zinc-200 hover:border-sky-400/60"
+                  aria-pressed={showOriginalCompare}
+                  className={`ui-btn-secondary ${
+                    showOriginalCompare ? "border-sky-400/60 bg-sky-500/15 text-sky-200" : ""
                   }`}
                 >
                   <Eye className="h-3.5 w-3.5" />
@@ -1524,7 +1498,7 @@ export default function PhotoEditorPage() {
                 type="button"
                 disabled={isExporting || (!slot1 && !slot2)}
                 onClick={handleExportCollage}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 px-4 py-1.5 text-xs font-extrabold text-black shadow-lg shadow-amber-500/20 transition hover:brightness-110 disabled:opacity-45"
+                className="ui-btn-primary px-4"
               >
                 {isExporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
                 {isExporting ? "Exporting..." : `Export ${exportResolution === "4k" ? "4K" : "HD"} ${exportFormat.toUpperCase()}`}
@@ -1542,43 +1516,43 @@ export default function PhotoEditorPage() {
       {/* MODE 1: MAIN 3-COLUMN TORN-PAPER OVERLAY WORKSPACE */}
       <div className={editorMode === "overlay" ? "flex flex-1 flex-col lg:flex-row lg:overflow-hidden" : "hidden"}>
         {/* LEFT INSPECTOR SIDEBAR */}
-        <aside className="flex w-full shrink-0 flex-col border-b border-zinc-800 bg-zinc-900/70 lg:w-[360px] lg:border-b-0 lg:border-r">
+        <aside className="flex w-full shrink-0 flex-col border-b border-zinc-800/80 bg-zinc-900/40 lg:w-[360px] lg:border-b-0 lg:border-r">
           {/* Sidebar Tabs */}
-          <div className="grid grid-cols-4 gap-1 border-b border-zinc-800 bg-zinc-950/70 p-2">
+          <div className="grid grid-cols-4 gap-1 border-b border-zinc-800/80 bg-zinc-950/80 p-1.5">
             <button
               type="button"
               onClick={() => setLeftTab("photos")}
-              className={`inline-flex items-center justify-center gap-1 rounded-lg py-2 text-[11px] font-bold transition ${
+              className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-[11px] font-semibold transition-colors ${
                 leftTab === "photos"
-                  ? "bg-amber-400 text-black shadow"
-                  : "text-zinc-400 hover:bg-zinc-800 hover:text-white"
+                  ? "bg-zinc-800 text-white shadow-sm"
+                  : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
               }`}
             >
-              <ImageIcon className="h-3.5 w-3.5" />
+              <ImageIcon className={`h-3.5 w-3.5 ${leftTab === "photos" ? "text-amber-400" : ""}`} />
               Photos
             </button>
             <button
               type="button"
               onClick={() => setLeftTab("templates")}
-              className={`inline-flex items-center justify-center gap-1 rounded-lg py-2 text-[11px] font-bold transition ${
+              className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-[11px] font-semibold transition-colors ${
                 leftTab === "templates"
-                  ? "bg-amber-400 text-black shadow"
-                  : "text-zinc-400 hover:bg-zinc-800 hover:text-white"
+                  ? "bg-zinc-800 text-white shadow-sm"
+                  : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
               }`}
             >
-              <LayoutGrid className="h-3.5 w-3.5" />
+              <LayoutGrid className={`h-3.5 w-3.5 ${leftTab === "templates" ? "text-amber-400" : ""}`} />
               Templates
             </button>
             <button
               type="button"
               onClick={() => setLeftTab("adjust")}
-              className={`inline-flex items-center justify-center gap-1 rounded-lg py-2 text-[11px] font-bold transition ${
+              className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-[11px] font-semibold transition-colors ${
                 leftTab === "adjust"
-                  ? "bg-amber-400 text-black shadow"
-                  : "text-zinc-400 hover:bg-zinc-800 hover:text-white"
+                  ? "bg-zinc-800 text-white shadow-sm"
+                  : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
               }`}
             >
-              <Sliders className="h-3.5 w-3.5" />
+              <Sliders className={`h-3.5 w-3.5 ${leftTab === "adjust" ? "text-amber-400" : ""}`} />
               Adjust
             </button>
             <button
@@ -1587,13 +1561,13 @@ export default function PhotoEditorPage() {
                 setLeftTab("logo");
                 setActiveLayer("logo");
               }}
-              className={`inline-flex items-center justify-center gap-1 rounded-lg py-2 text-[11px] font-bold transition ${
+              className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-[11px] font-semibold transition-colors ${
                 leftTab === "logo"
-                  ? "bg-amber-400 text-black shadow"
-                  : "text-zinc-400 hover:bg-zinc-800 hover:text-white"
+                  ? "bg-zinc-800 text-white shadow-sm"
+                  : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
               }`}
             >
-              <Type className="h-3.5 w-3.5" />
+              <Type className={`h-3.5 w-3.5 ${leftTab === "logo" ? "text-amber-400" : ""}`} />
               Logo
             </button>
           </div>
@@ -2695,16 +2669,16 @@ export default function PhotoEditorPage() {
         </aside>
 
         {/* CENTER INTERACTIVE 9:16 CANVAS STAGE */}
-        <main className="relative flex flex-1 flex-col items-center justify-between bg-[radial-gradient(circle_at_center,rgba(39,39,42,0.55)_0%,rgba(9,9,11,1)_75%)] p-4">
+        <main className="nle-stage-grid relative flex flex-1 flex-col items-center justify-between p-4">
           {/* Top Canvas Instruction Strip */}
-          <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-zinc-800 bg-zinc-950/85 px-3 py-1.5 text-[11px] text-zinc-300 shadow">
-            <span className="font-bold text-amber-300">
+          <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-zinc-800/80 bg-zinc-900/80 px-3 py-1.5 text-[11px] text-zinc-300 shadow backdrop-blur-md">
+            <span className="font-semibold text-amber-300">
               Active:{" "}
               {activeLayer === "photo1"
                 ? "Photo 1 (Top Section)"
                 : activeLayer === "photo2"
                   ? "Photo 2 (Bottom Section)"
-                  : "The_Black Hart 🖤 Logo"}
+                  : "The_Black Hart Logo"}
             </span>
             <span className="text-zinc-600">•</span>
             <span className="inline-flex items-center gap-1 text-zinc-400">
@@ -2720,7 +2694,6 @@ export default function PhotoEditorPage() {
                 type="checkbox"
                 checked={autoPickLayerOnClick}
                 onChange={(e) => setAutoPickLayerOnClick(e.target.checked)}
-                className="accent-amber-400"
               />
               Auto-Select
             </label>
@@ -2729,7 +2702,7 @@ export default function PhotoEditorPage() {
               type="button"
               onClick={() => setPreviewBackdrop((b) => (b === "checker" ? "dark" : "checker"))}
               title="Preview center window as Transparent Grid or Dark Video Backdrop (never exported)"
-              className="rounded-md border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] font-semibold text-zinc-300 hover:border-amber-400 hover:text-amber-300"
+              className="ui-btn-secondary h-6 px-2 text-[10px]"
             >
               Bg: {previewBackdrop === "checker" ? "Transparent Grid" : "Dark"}
             </button>
@@ -2771,12 +2744,12 @@ export default function PhotoEditorPage() {
           </div>
 
           {/* Bottom Quick Layer Switcher */}
-          <div className="flex flex-wrap items-center justify-center gap-2">
+          <div className="ui-toolbar flex-wrap justify-center gap-0.5" role="group" aria-label="Active canvas layer">
             {(
               [
-                { id: "photo1", label: "Photo 1 (Top)", activeCls: "border-amber-400 bg-amber-400/20 text-amber-200" },
-                { id: "photo2", label: "Photo 2 (Bottom)", activeCls: "border-sky-400 bg-sky-400/20 text-sky-200" },
-                { id: "logo", label: "The_Black Hart 🖤 Logo", activeCls: "border-fuchsia-400 bg-fuchsia-400/20 text-fuchsia-200" },
+                { id: "photo1", label: "Photo 1 (Top)", activeCls: "bg-amber-400/20 text-amber-200" },
+                { id: "photo2", label: "Photo 2 (Bottom)", activeCls: "bg-sky-400/20 text-sky-200" },
+                { id: "logo", label: "Brand Logo", activeCls: "bg-fuchsia-400/20 text-fuchsia-200" },
               ] as { id: ActiveLayerId; label: string; activeCls: string }[]
             ).map((item) => (
               <button
@@ -2786,10 +2759,11 @@ export default function PhotoEditorPage() {
                   setActiveLayer(item.id);
                   if (item.id === "logo") setLeftTab("logo");
                 }}
-                className={`rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                aria-pressed={activeLayer === item.id}
+                className={`h-7 rounded-lg px-3 text-xs font-semibold transition-colors ${
                   activeLayer === item.id
                     ? item.activeCls
-                    : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-white"
+                    : "text-zinc-400 hover:bg-zinc-800 hover:text-white"
                 }`}
               >
                 {item.label}
@@ -2799,10 +2773,10 @@ export default function PhotoEditorPage() {
         </main>
 
         {/* RIGHT LAYERS & EXPORT PANEL */}
-        <aside className="flex w-full shrink-0 flex-col justify-between border-t border-zinc-800 bg-zinc-900/70 p-4 lg:w-[270px] lg:border-l lg:border-t-0">
+        <aside className="flex w-full shrink-0 flex-col justify-between border-t border-zinc-800/80 bg-zinc-900/40 p-4 lg:w-[272px] lg:border-l lg:border-t-0">
           <div className="space-y-4">
             <div>
-              <div className="mb-2 flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-zinc-400">
+              <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
                 <Layers className="h-3.5 w-3.5 text-amber-400" />
                 Layer Stack
               </div>
@@ -2813,14 +2787,17 @@ export default function PhotoEditorPage() {
                     setActiveLayer("logo");
                     setLeftTab("logo");
                   }}
-                  className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 text-left text-xs transition ${
+                  className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-colors ${
                     activeLayer === "logo"
-                      ? "border-fuchsia-400 bg-fuchsia-500/15 text-white font-bold"
-                      : "border-zinc-800 bg-zinc-950/70 text-zinc-300 hover:border-zinc-700"
+                      ? "border-fuchsia-400/60 bg-fuchsia-500/15 font-semibold text-white"
+                      : "border-zinc-800/90 bg-zinc-950/70 text-zinc-300 hover:border-zinc-700"
                   }`}
                 >
-                  <span className="truncate">🖤 {logoImageFile ? "Custom PNG Logo" : logoCfg.text || "Logo"}</span>
-                  <span className="text-[10px] text-zinc-400">{logoCfg.visible ? "ON" : "OFF"}</span>
+                  <span className="inline-flex min-w-0 items-center gap-2">
+                    <Type className="h-3.5 w-3.5 shrink-0 text-fuchsia-400" />
+                    <span className="truncate">{logoImageFile ? "Custom PNG Logo" : logoCfg.text || "Logo"}</span>
+                  </span>
+                  <span className="text-[10px] font-mono text-zinc-400">{logoCfg.visible ? "ON" : "OFF"}</span>
                 </button>
 
                 <button
@@ -2829,13 +2806,16 @@ export default function PhotoEditorPage() {
                     setActiveLayer("photo1");
                     setLeftTab("adjust");
                   }}
-                  className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 text-left text-xs transition ${
+                  className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-colors ${
                     activeLayer === "photo1"
-                      ? "border-amber-400 bg-amber-500/15 text-white font-bold"
-                      : "border-zinc-800 bg-zinc-950/70 text-zinc-300 hover:border-zinc-700"
+                      ? "border-amber-400/60 bg-amber-500/15 font-semibold text-white"
+                      : "border-zinc-800/90 bg-zinc-950/70 text-zinc-300 hover:border-zinc-700"
                   }`}
                 >
-                  <span className="truncate">🖼 Photo 1 (Top Section)</span>
+                  <span className="inline-flex min-w-0 items-center gap-2">
+                    <ImageIcon className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                    <span className="truncate">Photo 1 (Top Section)</span>
+                  </span>
                   <span className="font-mono text-[10px] text-amber-300">{photo1Cfg.scale.toFixed(1)}x</span>
                 </button>
 
@@ -2845,13 +2825,16 @@ export default function PhotoEditorPage() {
                     setActiveLayer("photo2");
                     setLeftTab("adjust");
                   }}
-                  className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 text-left text-xs transition ${
+                  className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-colors ${
                     activeLayer === "photo2"
-                      ? "border-sky-400 bg-sky-500/15 text-white font-bold"
-                      : "border-zinc-800 bg-zinc-950/70 text-zinc-300 hover:border-zinc-700"
+                      ? "border-sky-400/60 bg-sky-500/15 font-semibold text-white"
+                      : "border-zinc-800/90 bg-zinc-950/70 text-zinc-300 hover:border-zinc-700"
                   }`}
                 >
-                  <span className="truncate">🎞 Photo 2 (Bottom Section)</span>
+                  <span className="inline-flex min-w-0 items-center gap-2">
+                    <Layers className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                    <span className="truncate">Photo 2 (Bottom Section)</span>
+                  </span>
                   <span className="font-mono text-[10px] text-sky-300">{photo2Cfg.scale.toFixed(1)}x</span>
                 </button>
               </div>

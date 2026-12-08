@@ -2,9 +2,15 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Auto-Lyrics Studio | TikTok & CapCut Synced Video Creator",
+  title: "TikTok Studio Pro — Sinhala Video & Photo Editor",
   description:
-    "Generate TikTok & CapCut style videos with automatically synced lyrics via LRCLIB, Spotify, and AI Forced Alignment for Sinhala & custom songs.",
+    "Create TikTok-ready 9:16 videos with synced Sinhala lyrics, and design photo collages with Sinhala typography.",
+};
+
+export const viewport = {
+  width: "device-width",
+  initialScale: 1,
+  themeColor: "#09090b",
 };
 
 export default function RootLayout({
@@ -22,7 +28,7 @@ export default function RootLayout({
           rel="stylesheet"
         />
       </head>
-      <body className="min-h-screen bg-zinc-950 text-zinc-100 antialiased selection:bg-yellow-400 selection:text-black">
+      <body className="min-h-screen bg-zinc-950 text-zinc-100 antialiased selection:bg-amber-400 selection:text-black">
         {children}
       </body>
     </html>

@@ -4,6 +4,16 @@ import React, { useState, useEffect, useRef, useMemo } from "react";
 import Link from "next/link";
 import UpdateNotifier from "../components/UpdateNotifier";
 import ComponentsManager from "../components/ComponentsManager";
+import BrandBar from "../components/ui/BrandBar";
+import StudioToast from "../components/ui/StudioToast";
+import InlineAlert from "../components/ui/InlineAlert";
+import {
+  ExternalPreviewPortal,
+  FloatingPreviewWindow,
+  FloatingRect,
+  PreviewWindowMode,
+  openExternalPreviewWindow,
+} from "../components/PreviewPopoutPortal";
 import { API_BASE } from "../lib/apiBase";
 import {
   PROJECT_STORAGE_KEY,
@@ -15,28 +25,36 @@ import {
   AlertCircle,
   Check,
   Clock,
+  Cpu,
   Download,
   Expand,
+  ExternalLink,
   Film,
   FolderOpen,
   Globe,
   Keyboard,
+  Loader2,
   Maximize2,
   MessageSquareQuote,
   Minimize2,
+  Minus,
+  Monitor,
   Music,
   Palette,
   Pause,
+  PictureInPicture2,
   Play,
   Plus,
   Redo2,
   Rocket,
   RotateCcw,
+  Save,
   Scissors,
   Search,
   ShieldCheck,
   Smartphone,
   Sparkles,
+  Square,
   Star,
   Trash2,
   Type,
@@ -781,11 +799,14 @@ export default function TikTokLyricsVideoEditor() {
   const [isFetchingVisualClip, setIsFetchingVisualClip] = useState<boolean>(false);
   const [visualFetchProgress, setVisualFetchProgress] = useState<number>(0);
   const [visualFetchMsg, setVisualFetchMsg] = useState<string | null>(null);
-  const [visualFetchQuality, setVisualFetchQuality] = useState<string>("best");
+  const [visualFetchQuality, setVisualFetchQuality] = useState<string>("1080");
   const [visualFetchIncludeAudio, setVisualFetchIncludeAudio] = useState<boolean>(true);
   const [visualQualityOptions, setVisualQualityOptions] = useState<
     { value: string; label: string }[]
-  >([{ value: "best", label: "✨ Best Available (Auto)" }]);
+  >([
+    { value: "1080", label: "1080p Full HD (Default)" },
+    { value: "best", label: "Best Available (Original)" },
+  ]);
   const [isProbingVisualQualities, setIsProbingVisualQualities] = useState<boolean>(false);
   const fetchVisualAbortRef = useRef<AbortController | null>(null);
   const visualProbeAbortRef = useRef<AbortController | null>(null);
@@ -1052,6 +1073,20 @@ export default function TikTokLyricsVideoEditor() {
 
   // 7. Preview & Render Job State
   const [activePreviewTab, setActivePreviewTab] = useState<"canvas" | "rendered">("canvas");
+  const [previewWindowMode, setPreviewWindowMode] = useState<PreviewWindowMode>("docked");
+  const [popoutWindow, setPopoutWindow] = useState<Window | null>(null);
+  const [popoutScreenLabel, setPopoutScreenLabel] = useState<string>("External Window");
+  const [popoutResizeTick, setPopoutResizeTick] = useState<number>(0);
+  const [dockedPreviewScale, setDockedPreviewScale] = useState<number>(1.0);
+  const [timelineHeightPx, setTimelineHeightPx] = useState<number>(244);
+  const [floatingPreviewRect, setFloatingPreviewRect] = useState<FloatingRect>({
+    x: 520,
+    y: 72,
+    width: 420,
+    height: 740,
+  });
+  const timelineSplitDragRef = useRef<{ startY: number; origH: number } | null>(null);
+  const [isDraggingTimelineSplit, setIsDraggingTimelineSplit] = useState<boolean>(false);
   const [previewLineIndex, setPreviewLineIndex] = useState<number>(0);
   const [job, setJob] = useState<JobStatusResponse | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
@@ -1511,10 +1546,208 @@ export default function TikTokLyricsVideoEditor() {
       if (w > 0) setPreviewCardWidth(w);
     };
     updateWidth();
+    const rafId = window.requestAnimationFrame(updateWidth);
     const ro = new ResizeObserver(updateWidth);
     ro.observe(el);
-    return () => ro.disconnect();
-  }, [activePreviewTab, frameLayout, isFullscreenModal]);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      ro.disconnect();
+    };
+  }, [
+    activePreviewTab,
+    frameLayout,
+    isFullscreenModal,
+    previewWindowMode,
+    dockedPreviewScale,
+    timelineHeightPx,
+    floatingPreviewRect.width,
+    floatingPreviewRect.height,
+    popoutResizeTick,
+  ]);
+
+  // Restore saved preview size & timeline splitter preferences
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const savedTl = Number(window.localStorage.getItem("tk_timeline_height_v1"));
+      if (Number.isFinite(savedTl) && savedTl >= 140 && savedTl <= 460) {
+        setTimelineHeightPx(savedTl);
+      }
+      const savedScale = Number(window.localStorage.getItem("tk_docked_preview_scale_v1"));
+      if (Number.isFinite(savedScale) && savedScale >= 0.6 && savedScale <= 1.8) {
+        setDockedPreviewScale(savedScale);
+      }
+      const savedFloat = window.localStorage.getItem("tk_floating_preview_rect_v1");
+      if (savedFloat) {
+        const parsed = JSON.parse(savedFloat);
+        if (
+          parsed &&
+          typeof parsed.width === "number" &&
+          typeof parsed.height === "number" &&
+          parsed.width >= 260 &&
+          parsed.height >= 380
+        ) {
+          setFloatingPreviewRect({
+            x: Math.max(8, Math.min(window.innerWidth - 200, Number(parsed.x) || 480)),
+            y: Math.max(8, Math.min(window.innerHeight - 120, Number(parsed.y) || 64)),
+            width: Math.min(window.innerWidth - 24, parsed.width),
+            height: Math.min(window.innerHeight - 24, parsed.height),
+          });
+        }
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+  }, []);
+
+  // Drag handler for the horizontal splitter between Preview Stage and Multi-Track Timeline
+  useEffect(() => {
+    if (!isDraggingTimelineSplit) return;
+    const onMove = (e: PointerEvent) => {
+      const drag = timelineSplitDragRef.current;
+      if (!drag) return;
+      const dy = drag.startY - e.clientY;
+      const maxH = Math.min(480, Math.round(window.innerHeight * 0.58));
+      const nextH = Math.max(140, Math.min(maxH, Math.round(drag.origH + dy)));
+      setTimelineHeightPx(nextH);
+    };
+    const onUp = () => {
+      timelineSplitDragRef.current = null;
+      setIsDraggingTimelineSplit(false);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+  }, [isDraggingTimelineSplit]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("tk_timeline_height_v1", String(timelineHeightPx));
+    } catch {
+      // Ignore
+    }
+  }, [timelineHeightPx]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("tk_docked_preview_scale_v1", String(dockedPreviewScale));
+    } catch {
+      // Ignore
+    }
+  }, [dockedPreviewScale]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("tk_floating_preview_rect_v1", JSON.stringify(floatingPreviewRect));
+    } catch {
+      // Ignore
+    }
+  }, [floatingPreviewRect]);
+
+  const handleDockPreviewBack = React.useCallback(() => {
+    setPopoutWindow((prev) => {
+      if (prev && !prev.closed) {
+        try {
+          prev.close();
+        } catch {
+          // Ignore
+        }
+      }
+      return null;
+    });
+    setPreviewWindowMode("docked");
+    setPopoutResizeTick((t) => t + 1);
+  }, []);
+
+  const handleOpenExternalPreview = React.useCallback(
+    async (preferSecondaryDisplay: boolean) => {
+      if (popoutWindow && !popoutWindow.closed) {
+        try {
+          popoutWindow.focus();
+        } catch {
+          // Ignore
+        }
+        if (!preferSecondaryDisplay) {
+          setPreviewWindowMode("popout");
+          return;
+        }
+        try {
+          popoutWindow.close();
+        } catch {
+          // Ignore
+        }
+      }
+
+      const { win, placedOnSecondary, screenLabel } = await openExternalPreviewWindow({
+        preferSecondaryDisplay,
+      });
+      if (!win) {
+        showToast("Popup blocked by browser — allow popups for localhost:8000 or use Float mode.");
+        return;
+      }
+      setIsFullscreenModal(false);
+      setPopoutScreenLabel(screenLabel);
+      setPopoutWindow(win);
+      setPreviewWindowMode("popout");
+      setPopoutResizeTick((t) => t + 1);
+      if (preferSecondaryDisplay && placedOnSecondary) {
+        showToast(`Preview opened on ${screenLabel}. Press F for fullscreen!`);
+      } else if (preferSecondaryDisplay) {
+        showToast("Preview popped out — drag this window onto your 2nd monitor and press F for fullscreen!");
+      } else {
+        showToast("Preview popped out into a separate resizable window!");
+      }
+    },
+    [popoutWindow]
+  );
+
+  const handleToggleFloatingPreview = React.useCallback(() => {
+    if (previewWindowMode === "floating") {
+      setPreviewWindowMode("docked");
+      return;
+    }
+    if (popoutWindow && !popoutWindow.closed) {
+      try {
+        popoutWindow.close();
+      } catch {
+        // Ignore
+      }
+      setPopoutWindow(null);
+    }
+    setIsFullscreenModal(false);
+    if (typeof window !== "undefined") {
+      setFloatingPreviewRect((prev) => {
+        const defaultH = Math.min(window.innerHeight - 80, Math.max(540, Math.round(window.innerHeight * 0.82)));
+        const defaultW = Math.min(window.innerWidth - 40, Math.max(360, Math.round((defaultH - 56) * (9 / 16)) + 32));
+        const width = Math.min(window.innerWidth - 24, prev.width || defaultW);
+        const height = Math.min(window.innerHeight - 24, prev.height || defaultH);
+        const x = Math.max(12, Math.min(window.innerWidth - width - 12, prev.x || Math.round((window.innerWidth - width) / 2)));
+        const y = Math.max(12, Math.min(window.innerHeight - height - 12, prev.y || 48));
+        return { x, y, width, height };
+      });
+    }
+    setPreviewWindowMode("floating");
+  }, [previewWindowMode, popoutWindow]);
+
+  // Close external preview window if main studio tab closes
+  useEffect(() => {
+    const closeOnExit = () => {
+      if (popoutWindow && !popoutWindow.closed) {
+        try {
+          popoutWindow.close();
+        } catch {
+          // Ignore
+        }
+      }
+    };
+    window.addEventListener("beforeunload", closeOnExit);
+    return () => window.removeEventListener("beforeunload", closeOnExit);
+  }, [popoutWindow]);
 
   // Restore saved studio workspace across browser refreshes
   useEffect(() => {
@@ -3043,8 +3276,11 @@ export default function TikTokLyricsVideoEditor() {
         visualProbeAbortRef.current.abort();
       }
       setIsProbingVisualQualities(false);
-      setVisualQualityOptions([{ value: "best", label: "✨ Best Available (Auto)" }]);
-      setVisualFetchQuality("best");
+      setVisualQualityOptions([
+        { value: "1080", label: "1080p Full HD (Default)" },
+        { value: "best", label: "Best Available (Original)" },
+      ]);
+      setVisualFetchQuality("1080");
       return;
     }
 
@@ -3067,11 +3303,13 @@ export default function TikTokLyricsVideoEditor() {
         const data = await res.json().catch(() => ({}));
         if (Array.isArray(data.qualities) && data.qualities.length > 0) {
           setVisualQualityOptions(data.qualities);
-          setVisualFetchQuality((prev) =>
-            data.qualities.some((q: { value: string }) => q.value === prev)
-              ? prev
-              : data.qualities[0].value
-          );
+          setVisualFetchQuality((prev) => {
+            if (data.qualities.some((q: { value: string }) => q.value === prev)) {
+              return prev;
+            }
+            const opt1080 = data.qualities.find((q: { value: string }) => q.value === "1080");
+            return opt1080 ? opt1080.value : data.qualities[0].value;
+          });
         }
       } catch {
         // ignore abort / transient probe error
@@ -3216,20 +3454,23 @@ export default function TikTokLyricsVideoEditor() {
           typeof songData.fetched_lyrics === "string" ? songData.fetched_lyrics : ""
         );
 
+        const resTag = data.resolution_label ? `${data.resolution_label} ` : "";
         const sourceInfo = songData.lyrics_source ? ` via ${songData.lyrics_source}` : "";
         const syncMsg = `Synced "${songData.title || rawName}" (${songData.duration}s)${sourceInfo} with ${alignedLines.length} caption lines!`;
         setSongFetchMsg(syncMsg);
-        const msg = `✅ Loaded video + sound "${songData.title || safeFileName}" (${data.duration}s) & added ${alignedLines.length} synced lyrics${sourceInfo}!`;
+        const msg = `Loaded ${resTag}video + sound "${songData.title || safeFileName}" (${data.duration}s) and added ${alignedLines.length} synced lyrics${sourceInfo}!`;
         setVisualFetchMsg(msg);
         showToast(msg);
       } else if (visualFetchIncludeAudio && data.audio_warning) {
+        const resTag = data.resolution_label ? `${data.resolution_label} ` : "";
         setVisualClips((prev) => [...prev, clipFile]);
-        const msg = `✅ Loaded video "${safeFileName}" (${data.duration}s) — audio/lyrics skipped (${data.audio_warning})`;
+        const msg = `Loaded ${resTag}video "${safeFileName}" (${data.duration}s) — audio/lyrics skipped (${data.audio_warning})`;
         setVisualFetchMsg(msg);
         showToast(msg);
       } else {
+        const resTag = data.resolution_label ? `${data.resolution_label} ` : "";
         setVisualClips((prev) => [...prev, clipFile]);
-        const msg = `✅ Loaded video "${safeFileName}" (${data.duration}s)!`;
+        const msg = `Loaded ${resTag}video "${safeFileName}" (${data.duration}s)!`;
         setVisualFetchMsg(msg);
         showToast(msg);
       }
@@ -4442,15 +4683,16 @@ export default function TikTokLyricsVideoEditor() {
       videoAlignDragRef.current = null;
       setIsDraggingVideoAlign(false);
     };
-    window.addEventListener("pointermove", onPointerMove);
-    window.addEventListener("pointerup", onPointerUp);
-    window.addEventListener("pointercancel", onPointerUp);
+    const targetWin = previewCardRef.current?.ownerDocument?.defaultView || window;
+    targetWin.addEventListener("pointermove", onPointerMove);
+    targetWin.addEventListener("pointerup", onPointerUp);
+    targetWin.addEventListener("pointercancel", onPointerUp);
     return () => {
-      window.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("pointerup", onPointerUp);
-      window.removeEventListener("pointercancel", onPointerUp);
+      targetWin.removeEventListener("pointermove", onPointerMove);
+      targetWin.removeEventListener("pointerup", onPointerUp);
+      targetWin.removeEventListener("pointercancel", onPointerUp);
     };
-  }, [isDraggingVideoAlign, mirrorFlip]);
+  }, [isDraggingVideoAlign, mirrorFlip, previewWindowMode]);
 
   const effectiveClipLen = keptVideoTimelineLen;
   const loopCountOnTimeline = isEffectiveLinkedAv
@@ -4867,7 +5109,7 @@ export default function TikTokLyricsVideoEditor() {
   )}&outline_width=${outlineWidth}&shadow_depth=${shadowDepth}&bold_text=${boldText}&italic_text=${italicText}`;
 
   return (
-    <div className="flex min-h-screen lg:h-screen flex-col bg-zinc-950 text-zinc-100 lg:overflow-hidden">
+    <div className="flex min-h-screen lg:h-screen flex-col bg-[#09090b] text-zinc-100 lg:overflow-hidden">
       {/* Hidden Master Audio Element for Synchronized Preview & Timeline Playback */}
       {songPreviewUrl && (
         <audio
@@ -4889,76 +5131,50 @@ export default function TikTokLyricsVideoEditor() {
         />
       )}
 
-      {/* FLOATING STUDIO TOAST NOTIFICATION */}
-      {studioToast && (
-        <div className="animate-studio-pop pointer-events-none fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-full border border-amber-400/40 bg-zinc-900/95 px-4 py-1.5 text-xs font-semibold text-amber-300 shadow-2xl backdrop-blur">
-          <span className="inline-flex items-center gap-1.5">
-            <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-            {studioToast}
-          </span>
-        </div>
-      )}
+      {/* FLOATING STUDIO TOAST NOTIFICATION (tone-aware: success / warning / error / info) */}
+      <StudioToast message={studioToast} onDismiss={() => setStudioToast(null)} />
 
       {/* TOP STUDIO HEADER BAR */}
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-zinc-800/90 bg-gradient-to-b from-zinc-900/95 to-zinc-950/95 px-4 py-2 shadow-[0_4px_20px_rgba(0,0,0,0.45)] backdrop-blur-md">
-        <div className="flex items-center gap-3">
-          <Link
-            href="/photo-editor"
-            title="Click logo to open Photo Editor Studio (Torn-Paper AI Collage)"
-            className="group relative flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-amber-300 via-amber-400 to-orange-500 font-black text-black shadow-lg shadow-amber-500/25 ring-1 ring-amber-200/40 transition hover:scale-105 hover:ring-amber-300"
+      <header className="z-30 flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-zinc-800/80 bg-zinc-950 px-3 py-2 sm:px-4">
+        <div className="flex min-w-0 items-center gap-3">
+          <BrandBar online={engineHealth.ready} />
+
+          {/* Consolidated engine status (details in tooltip) */}
+          <span
+            title={
+              engineHealth.ready
+                ? `Render engine online • Encoder: ${engineHealth.videoEncoder} • AI device: ${engineHealth.aiDevice.toUpperCase()}${engineHealth.gpuName ? ` • GPU: ${engineHealth.gpuName}` : ""}`
+                : "Backend server is offline. Start TikTok Studio Pro from the desktop shortcut."
+            }
+            className={`ui-chip hidden lg:inline-flex ${
+              !engineHealth.ready
+                ? "border-rose-500/40 bg-rose-500/10 text-rose-200"
+                : engineHealth.gpuActive
+                  ? "border-zinc-700/80 bg-zinc-900 text-zinc-300"
+                  : "border-zinc-700/80 bg-zinc-900 text-zinc-400"
+            }`}
           >
-            TK
-            <span
-              title={engineHealth.ready ? "Backend Render Engine Online" : "Backend Render Engine Offline"}
-              className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-zinc-950 ${engineHealth.ready ? "bg-emerald-400" : "bg-rose-500"
-                }`}
-            />
-          </Link>
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-sm font-extrabold tracking-tight text-white sm:text-base">
-                TikTok Sinhala Lyrics <span className="text-amber-400">Studio Pro</span>
-              </h1>
-              <span className="hidden items-center gap-1.5 rounded-full border border-zinc-700/80 bg-zinc-900/90 px-2.5 py-0.5 text-[10px] font-semibold text-zinc-300 sm:inline-flex">
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${engineHealth.ready ? "bg-emerald-400 animate-pulse" : "bg-rose-400"
-                    }`}
-                />
-                {engineHealth.ready ? "Engine Ready • BT.709" : "Backend Offline"}
-              </span>
-              {engineHealth.ready && (
-                <span
-                  title={`Video Encoder: ${engineHealth.videoEncoder} | AI Device: ${engineHealth.aiDevice.toUpperCase()}${engineHealth.gpuName ? ` | GPU: ${engineHealth.gpuName}` : ""}`}
-                  className={`hidden items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold sm:inline-flex ${
-                    engineHealth.gpuActive
-                      ? "border-violet-400/40 bg-violet-500/15 text-violet-200"
-                      : "border-zinc-700/80 bg-zinc-900/80 text-zinc-400"
-                  }`}
-                >
-                  {engineHealth.gpuActive
-                    ? `⚡ GPU: ${(engineHealth.gpuName || engineHealth.videoEncoder)
-                        .replace(/^NVIDIA\s+GeForce\s+/i, "")
-                        .replace(/\s+Laptop\s+GPU$/i, "")}`
-                    : "CPU Mode"}
-                </span>
-              )}
-              <ComponentsManager />
-              <UpdateNotifier />
-              {songName.trim() && (
-                <span className="hidden max-w-[240px] truncate rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-300 md:inline-block">
-                  {songName}{artistName.trim() ? ` — ${artistName}` : ""}
-                  {detectedLyricsSource ? ` • ${detectedLyricsSource}` : ""}
-                </span>
-              )}
-            </div>
-            <p className="text-[11px] text-zinc-400">
-              Shazam Song Catch • Unicode &amp; Wijesekara (<code className="text-amber-300/90">FM</code>) • HarfBuzz 9:16 Mastering
-            </p>
+            {engineHealth.ready ? (
+              <Cpu className={`h-3 w-3 ${engineHealth.gpuActive ? "text-violet-300" : "text-zinc-500"}`} />
+            ) : (
+              <span className="h-1.5 w-1.5 rounded-full bg-rose-400" />
+            )}
+            {!engineHealth.ready
+              ? "Engine offline"
+              : engineHealth.gpuActive
+                ? `GPU · ${(engineHealth.gpuName || engineHealth.videoEncoder)
+                    .replace(/^NVIDIA\s+GeForce\s+/i, "")
+                    .replace(/\s+Laptop\s+GPU$/i, "")}`
+                : "CPU mode"}
+          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <ComponentsManager />
+            <UpdateNotifier />
           </div>
         </div>
 
-        {/* Interactive 4-Step Studio Workflow Stepper */}
-        <div className="hidden items-center gap-1 rounded-xl border border-zinc-800/90 bg-zinc-900/70 p-1 xl:flex">
+        {/* Guided 4-step workflow (shows what's done and what's next) */}
+        <nav aria-label="Workflow steps" className="ui-toolbar hidden 2xl:flex">
           {WORKFLOW_STEPS.map((st, idx) => {
             const isTabActive = activeSidebarTab === st.tab;
             return (
@@ -4966,8 +5182,9 @@ export default function TikTokLyricsVideoEditor() {
                 <button
                   type="button"
                   onClick={() => setActiveSidebarTab(st.tab)}
-                  className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${isTabActive
-                    ? "bg-zinc-800 text-amber-300 shadow-sm"
+                  aria-current={isTabActive ? "step" : undefined}
+                  className={`flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors ${isTabActive
+                    ? "bg-zinc-800 text-white"
                     : st.done
                       ? "text-emerald-300 hover:bg-zinc-800/60"
                       : "text-zinc-400 hover:bg-zinc-800/50 hover:text-zinc-200"
@@ -4975,9 +5192,9 @@ export default function TikTokLyricsVideoEditor() {
                 >
                   <span
                     className={`flex h-4 w-4 items-center justify-center rounded-full text-[9px] font-bold ${st.done
-                      ? "bg-emerald-500 text-black"
+                      ? "bg-emerald-500 text-zinc-950"
                       : isTabActive
-                        ? "bg-amber-400 text-black"
+                        ? "bg-amber-400 text-zinc-950"
                         : "bg-zinc-800 text-zinc-400"
                       }`}
                   >
@@ -4986,36 +5203,35 @@ export default function TikTokLyricsVideoEditor() {
                   <span>{st.label}</span>
                 </button>
                 {idx < WORKFLOW_STEPS.length - 1 && (
-                  <span className="text-[10px] text-zinc-700">/</span>
+                  <span aria-hidden className="h-px w-3 bg-zinc-700" />
                 )}
               </React.Fragment>
             );
           })}
-        </div>
+        </nav>
 
-        {/* Top-Right Primary Action Buttons */}
-        <div className="flex items-center gap-2">
-          <div className="inline-flex items-center rounded-xl border border-zinc-700/80 bg-zinc-900/90 p-0.5">
+        {/* Actions: history • project • primary pipeline */}
+        <div className="flex w-full items-center gap-1.5 overflow-x-auto sm:w-auto">
+          <div className="ui-toolbar shrink-0" role="group" aria-label="History">
             <button
               type="button"
               onClick={handleUndo}
               disabled={undoCount === 0}
-              title={`Undo (Ctrl/Cmd + Z)${undoCount > 0 ? ` • ${undoCount} step(s)` : ""}`}
-              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-zinc-200 transition hover:bg-zinc-800 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-35"
+              title={`Undo (Ctrl+Z)${undoCount > 0 ? ` • ${undoCount} step(s)` : ""}`}
+              aria-label="Undo"
+              className="ui-icon-btn h-7 w-7"
             >
               <Undo2 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Undo</span>
             </button>
-            <span className="h-3.5 w-px bg-zinc-800" />
             <button
               type="button"
               onClick={handleRedo}
               disabled={redoCount === 0}
-              title={`Redo (Ctrl/Cmd + Shift + Z)${redoCount > 0 ? ` • ${redoCount} step(s)` : ""}`}
-              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-zinc-200 transition hover:bg-zinc-800 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-35"
+              title={`Redo (Ctrl+Shift+Z)${redoCount > 0 ? ` • ${redoCount} step(s)` : ""}`}
+              aria-label="Redo"
+              className="ui-icon-btn h-7 w-7"
             >
               <Redo2 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Redo</span>
             </button>
           </div>
 
@@ -5023,30 +5239,34 @@ export default function TikTokLyricsVideoEditor() {
             type="button"
             onClick={handleResetProject}
             title="Start a new project (clears auto-saved clips, song, and captions)"
-            className="inline-flex items-center gap-1 rounded-xl border border-zinc-700/80 bg-zinc-900/90 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-300 transition hover:border-rose-500/50 hover:text-rose-300"
+            className="ui-btn-ghost shrink-0"
           >
-            <RotateCcw className="h-3 w-3" />
-            New
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">New</span>
           </button>
+
+          <span className="ui-divider-v hidden sm:block" />
 
           {isFetchingSong || isSyncingLyrics ? (
             <button
               type="button"
               onClick={handleStopFetchSong}
-              title="Stop fetching/syncing song"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/50 bg-rose-500/20 px-3 py-1.5 text-xs font-bold text-rose-200 transition hover:bg-rose-500/35"
+              title="Stop fetching / syncing the song"
+              className="ui-btn-danger shrink-0"
             >
-              <span className="h-2 w-2 rounded-xs bg-rose-400 animate-pulse" />
-              ⏹ Stop Fetch
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <span>{isSyncingLyrics ? "Syncing…" : "Fetching…"}</span>
+              <Square className="h-3 w-3 fill-current" />
             </button>
           ) : (
             <button
               type="button"
               onClick={() => handleFetchSong()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-400/10 px-3 py-1.5 text-xs font-bold text-amber-300 transition hover:bg-amber-400/20"
+              title="Fetch the song audio and auto-sync Sinhala lyrics"
+              className="ui-btn-secondary shrink-0"
             >
-              <Zap className="h-3.5 w-3.5" />
-              Fetch &amp; Sync Song
+              <Zap className="h-3.5 w-3.5 text-amber-400" />
+              <span>Fetch &amp; Sync</span>
             </button>
           )}
 
@@ -5054,22 +5274,32 @@ export default function TikTokLyricsVideoEditor() {
             type="button"
             disabled={isSubmitting}
             onClick={() => handleSubmit(undefined, true)}
-            title="Save rendered video into the draft folder inside your video save folder"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-violet-400/40 bg-violet-500/15 px-3 py-1.5 text-xs font-bold text-violet-200 transition hover:bg-violet-500/25 disabled:opacity-50"
+            title="Render and save into the draft folder inside your video save folder"
+            className="ui-btn-secondary shrink-0"
           >
-            📝 Save Draft
+            <Save className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">Save Draft</span>
           </button>
 
           <button
             type="button"
             disabled={isSubmitting}
             onClick={() => handleSubmit(undefined, false)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-400 to-orange-400 px-4 py-1.5 text-xs font-extrabold text-black shadow-lg shadow-amber-500/20 transition hover:brightness-105 disabled:opacity-50"
+            className="ui-btn-primary relative shrink-0 overflow-hidden px-4"
           >
             {isSubmitting ? (
               <>
-                <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-black border-t-transparent" />
-                Rendering ({job?.progress || 5}%)
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                Rendering {job?.progress || 5}%
+                <span
+                  aria-hidden
+                  className="absolute inset-x-0 bottom-0 h-0.5 bg-zinc-950/40"
+                >
+                  <span
+                    className="block h-full bg-zinc-950/80 transition-all duration-500"
+                    style={{ width: `${Math.max(5, job?.progress || 5)}%` }}
+                  />
+                </span>
               </>
             ) : (
               <>
@@ -5081,10 +5311,14 @@ export default function TikTokLyricsVideoEditor() {
         </div>
       </header>
 
+
       {/* MIDDLE WORKSPACE: LEFT SIDEBAR (TOOLS & ACTIONS) + CENTER VIDEO PREVIEW STAGE */}
       <div className="flex flex-1 flex-col lg:flex-row lg:overflow-hidden">
         {/* 1. FAR-LEFT ICON NAVIGATION RAIL */}
-        <nav className="flex shrink-0 flex-row overflow-x-auto border-b border-zinc-800/90 bg-zinc-950/95 px-2 py-1.5 lg:w-[84px] lg:flex-col lg:items-center lg:gap-1.5 lg:border-b-0 lg:border-r lg:px-2 lg:py-3">
+        <nav
+          aria-label="Editor tools"
+          className="flex shrink-0 flex-row gap-1 overflow-x-auto border-b border-zinc-800/80 bg-zinc-950 px-2 py-1.5 lg:w-[76px] lg:flex-col lg:items-center lg:gap-1 lg:border-b-0 lg:border-r lg:px-2 lg:py-3"
+        >
           {SIDEBAR_ITEMS.map((item) => {
             const active = activeSidebarTab === item.id;
             return (
@@ -5092,19 +5326,21 @@ export default function TikTokLyricsVideoEditor() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveSidebarTab(item.id)}
-                className={`group relative flex shrink-0 flex-col items-center justify-center rounded-xl px-3 py-2.5 text-center transition-all lg:w-full ${active
-                  ? "bg-gradient-to-b from-amber-400 to-amber-500 text-black font-bold shadow-md shadow-amber-500/20 ring-1 ring-amber-300/60"
-                  : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
+                aria-current={active ? "page" : undefined}
+                title={item.label}
+                className={`group relative flex min-w-[64px] shrink-0 flex-col items-center justify-center gap-1 rounded-xl px-2 py-2 text-center transition-colors lg:w-full ${active
+                  ? "bg-zinc-800/90 text-white"
+                  : "text-zinc-500 hover:bg-zinc-900 hover:text-zinc-200"
                   }`}
               >
                 {active && (
-                  <span className="hidden lg:block absolute left-0 top-2.5 bottom-2.5 w-1 rounded-r-full bg-black/50" />
+                  <span aria-hidden className="absolute inset-x-3 -bottom-1.5 h-0.5 rounded-full bg-amber-400 lg:inset-x-auto lg:inset-y-2.5 lg:-left-2 lg:bottom-auto lg:h-auto lg:w-0.5" />
                 )}
-                <span className="text-base leading-none transition-transform group-hover:scale-105">{item.icon}</span>
-                <span className="mt-1 text-[10px] tracking-tight leading-tight">{item.label}</span>
+                <span className={`leading-none transition-colors ${active ? "text-amber-400" : ""}`}>{item.icon}</span>
+                <span className="text-[10px] font-medium leading-tight tracking-tight">{item.label}</span>
                 {item.badge && (
                   <span
-                    className={`absolute right-1.5 top-1 rounded-full px-1.5 py-0.2 text-[9px] font-bold ${active ? "bg-black text-amber-300" : "bg-amber-400/20 text-amber-300"
+                    className={`absolute right-1 top-1 min-w-[16px] rounded-full px-1 text-[9px] font-bold leading-4 ${active ? "bg-amber-400 text-zinc-950" : "bg-zinc-800 text-zinc-300"
                       }`}
                   >
                     {item.badge}
@@ -5116,27 +5352,27 @@ export default function TikTokLyricsVideoEditor() {
         </nav>
 
         {/* 2. LEFT ACTION INSPECTOR SIDEBAR PANEL */}
-        <aside className="w-full shrink-0 border-b border-zinc-800/90 bg-zinc-900/65 p-4 lg:w-[410px] xl:w-[440px] lg:overflow-y-auto lg:border-b-0 lg:border-r backdrop-blur-sm">
+        <aside className="w-full shrink-0 border-b border-zinc-800/80 bg-zinc-900/40 p-4 lg:w-[400px] xl:w-[432px] lg:overflow-y-auto lg:border-b-0 lg:border-r">
           {uiError && (
-            <div className="mb-4 rounded-xl border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-300">
-              {uiError}
+            <div className="mb-4">
+              <InlineAlert message={uiError} onDismiss={() => setUiError(null)} />
             </div>
           )}
 
           {/* TAB 1: MEDIA & VIDEO LOOP TOOLS */}
           {activeSidebarTab === "media" && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex items-start justify-between gap-2 border-b border-zinc-800/80 pb-3">
                 <div>
-                  <h2 className="text-sm font-bold text-white">
-                    🎬 AI Video Clips &amp; Smooth Replay
+                  <h2 className="text-sm font-semibold tracking-tight text-white">
+                    Video Clips &amp; Replay
                   </h2>
-                  <p className="text-xs text-zinc-400">
-                    If your video is shorter than the song, it smoothly replays to match the full song duration!
+                  <p className="mt-0.5 text-xs leading-relaxed text-zinc-400">
+                    Short clips automatically loop cleanly to match the full song duration.
                   </p>
                 </div>
-                <span className="rounded-md bg-amber-400/15 px-2 py-0.5 text-xs font-bold text-amber-300">
-                  {visualClips.length} clip(s)
+                <span className="ui-chip border-zinc-700/80 bg-zinc-900 text-amber-300">
+                  {visualClips.length} {visualClips.length === 1 ? "clip" : "clips"}
                 </span>
               </div>
 
@@ -5718,11 +5954,11 @@ export default function TikTokLyricsVideoEditor() {
           {/* TAB 2: SONG / AUDIO SOURCE */}
           {activeSidebarTab === "audio" && (
             <div className="space-y-4">
-              <div>
-                <h2 className="text-sm font-bold text-white">
-                  🎵 Song / Audio Source &amp; Auto-Fetch
+              <div className="border-b border-zinc-800/80 pb-3">
+                <h2 className="text-sm font-semibold tracking-tight text-white">
+                  Song &amp; Audio Source
                 </h2>
-                <p className="text-xs text-zinc-400">
+                <p className="mt-0.5 text-xs leading-relaxed text-zinc-400">
                   Paste a TikTok or YouTube link, or upload an MP3/WAV audio file.
                 </p>
               </div>
@@ -6447,12 +6683,12 @@ export default function TikTokLyricsVideoEditor() {
           {/* TAB 3: SINHALA CAPTIONS & VOCAL SYNC STUDIO */}
           {activeSidebarTab === "captions" && (
             <div className="space-y-4">
-              <div>
-                <h2 className="text-sm font-bold text-white">
-                  💬 Sinhala Captions &amp; Vocal Timing Sync
+              <div className="border-b border-zinc-800/80 pb-3">
+                <h2 className="text-sm font-semibold tracking-tight text-white">
+                  Sinhala Captions &amp; Vocal Sync
                 </h2>
-                <p className="text-xs text-zinc-400">
-                  Auto-transcribe vocals, fetch Sinhala lyrics by Song Title (LyriHub.lk / Lyrics-LK), or paste manually.
+                <p className="mt-0.5 text-xs leading-relaxed text-zinc-400">
+                  Auto-transcribe vocals, fetch Sinhala lyrics by title, or paste manually.
                 </p>
               </div>
 
@@ -6812,16 +7048,16 @@ export default function TikTokLyricsVideoEditor() {
           {/* TAB 4: SINHALA FONTS & TYPOGRAPHY */}
           {activeSidebarTab === "fonts" && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex items-start justify-between gap-2 border-b border-zinc-800/80 pb-3">
                 <div>
-                  <h2 className="text-sm font-bold text-white">
-                    🔤 Sinhala Font Studio &amp; Live Preview
+                  <h2 className="text-sm font-semibold tracking-tight text-white">
+                    Sinhala Font Studio
                   </h2>
-                  <p className="text-xs text-zinc-400">
-                    Click any font below for a real live Sinhala preview &amp; FFmpeg render check.
+                  <p className="mt-0.5 text-xs leading-relaxed text-zinc-400">
+                    Select any font for live preview and server-side FFmpeg burn-in verification.
                   </p>
                 </div>
-                <label className="cursor-pointer rounded-lg border border-amber-400/40 bg-amber-400/15 px-2.5 py-1.5 text-[11px] font-bold text-amber-300 hover:bg-amber-400/25">
+                <label className="ui-btn-secondary h-7 shrink-0 cursor-pointer px-2.5 text-[11px] text-amber-300">
                   + Upload .TTF/.OTF
                   <input
                     type="file"
@@ -7493,12 +7729,12 @@ export default function TikTokLyricsVideoEditor() {
           {/* TAB 5: CANVAS FRAMING, COLOR GRADING & TRANSITIONS */}
           {activeSidebarTab === "effects" && (
             <div className="space-y-4">
-              <div>
-                <h2 className="text-sm font-bold text-white">
-                  🎨 9:16 Canvas Framing &amp; Color Grading
+              <div className="border-b border-zinc-800/80 pb-3">
+                <h2 className="text-sm font-semibold tracking-tight text-white">
+                  Framing, Color &amp; Effects
                 </h2>
-                <p className="text-xs text-zinc-400">
-                  Configure the The_Black Hart rounded card, color filters, and blur transitions.
+                <p className="mt-0.5 text-xs leading-relaxed text-zinc-400">
+                  Configure the 9:16 card framing, color grading, watermark, and transitions.
                 </p>
               </div>
 
@@ -7835,10 +8071,13 @@ export default function TikTokLyricsVideoEditor() {
           {/* TAB 6: RENDER & EXPORT PIPELINE STATUS */}
           {activeSidebarTab === "export" && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-bold text-white">🚀 Render &amp; Export MP4</h2>
+              <div className="flex items-center justify-between border-b border-zinc-800/80 pb-3">
+                <div>
+                  <h2 className="text-sm font-semibold tracking-tight text-white">Render &amp; Export MP4</h2>
+                  <p className="mt-0.5 text-xs text-zinc-400">Export final 1080×1920 video or save a draft.</p>
+                </div>
                 {job && (
-                  <span className="font-mono text-xs font-bold text-amber-400">
+                  <span className="ui-chip border-amber-400/35 bg-amber-400/10 font-mono text-amber-300">
                     {job.progress}%
                   </span>
                 )}
@@ -8261,115 +8500,216 @@ export default function TikTokLyricsVideoEditor() {
           className={`nle-stage-grid flex flex-1 flex-col items-center justify-between bg-zinc-950 p-3 sm:p-4 ${isFullscreenModal ? "fixed inset-0 z-50 bg-black p-6" : " relative overflow-hidden"
             }`}
         >
-          {/* Preview Top Bar: Mode Switcher + Monitor Telemetry + Safe Zone + Fullscreen Controls */}
-          <div className="z-10 flex w-full max-w-3xl flex-wrap items-center justify-between gap-2 rounded-2xl border border-zinc-800/80 bg-zinc-950/85 px-3 py-1.5 shadow-lg backdrop-blur-md">
-            <div className="inline-flex rounded-xl border border-zinc-800 bg-zinc-900/90 p-0.5">
+          {/* Preview Top Bar: Mode Switcher + Monitor Specs + Windowing & View Controls */}
+          <div className="z-10 flex w-full max-w-5xl flex-wrap items-center justify-between gap-2 rounded-2xl border border-zinc-800/80 bg-zinc-900/80 px-2.5 py-1.5 shadow-lg backdrop-blur-md">
+            <div className="ui-toolbar" role="tablist" aria-label="Preview source">
               <button
                 type="button"
+                role="tab"
+                aria-selected={activePreviewTab === "canvas"}
                 onClick={() => setActivePreviewTab("canvas")}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold transition ${activePreviewTab === "canvas"
-                  ? "bg-amber-400 text-black shadow-sm"
-                  : "text-zinc-400 hover:text-white"
+                className={`inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors ${activePreviewTab === "canvas"
+                  ? "bg-zinc-800 text-white shadow-sm"
+                  : "text-zinc-400 hover:text-zinc-100"
                   }`}
               >
-                <Smartphone className="h-3.5 w-3.5" />
-                9:16 Live Canvas
+                <Smartphone className={`h-3.5 w-3.5 ${activePreviewTab === "canvas" ? "text-amber-400" : ""}`} />
+                Live Canvas
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={activePreviewTab === "rendered"}
                 onClick={() => {
                   audioRef.current?.pause();
                   setRenderedVideoError(null);
                   setActivePreviewTab("rendered");
                 }}
                 disabled={!activeRenderedPlaybackUrl}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold transition ${activePreviewTab === "rendered"
-                  ? "bg-emerald-400 text-black shadow-sm"
-                  : "text-zinc-400 hover:text-white disabled:opacity-40"
+                className={`inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors disabled:opacity-40 ${activePreviewTab === "rendered"
+                  ? "bg-zinc-800 text-white shadow-sm"
+                  : "text-zinc-400 hover:text-zinc-100"
                   }`}
               >
-                <Film className="h-3.5 w-3.5" />
-                Rendered MP4 {activeRenderedPlaybackUrl ? "✓" : ""}
+                <Film className={`h-3.5 w-3.5 ${activePreviewTab === "rendered" ? "text-emerald-400" : ""}`} />
+                Rendered MP4
+                {activeRenderedPlaybackUrl && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                )}
               </button>
             </div>
 
-            {/* Center Monitor Telemetry Readout */}
-            <div className="hidden items-center gap-1.5 text-[10px] font-mono text-zinc-400 md:flex">
-              <span className="rounded-md border border-zinc-800 bg-zinc-900/90 px-2 py-0.5 text-zinc-300">
-                1080×1920 • 30fps
-              </span>
-              <span className="rounded-md border border-amber-400/25 bg-amber-400/10 px-2 py-0.5 text-amber-300">
+            {/* Subtle Monitor Spec Readout */}
+            <div className="hidden items-center gap-2 font-mono text-[11px] text-zinc-400 xl:flex">
+              <span>1080×1920 · 30fps</span>
+              <span className="text-zinc-700">•</span>
+              <span className="text-zinc-300">
                 {activeFontEntry?.encoding === "wijesekara_fm"
                   ? "FM Wijesekara"
                   : "Unicode Sinhala"}
               </span>
               {fontThickness > 0 && (
-                <span className="rounded-md border border-sky-400/30 bg-sky-400/10 px-1.5 py-0.5 text-sky-300">
-                  +{fontThickness.toFixed(1)} Wt
-                </span>
+                <>
+                  <span className="text-zinc-700">•</span>
+                  <span className="text-zinc-300">+{fontThickness.toFixed(1)} Wt</span>
+                </>
               )}
             </div>
 
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setShowTikTokSafeZone((prev) => !prev)}
-                title="Toggle TikTok UI Safe-Zone Guide (won't appear in export)"
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-semibold transition ${showTikTokSafeZone
-                  ? "border-sky-400/50 bg-sky-400/15 text-sky-300"
-                  : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-white"
+            <div className="flex flex-wrap items-center gap-1.5">
+              {/* Docked Preview Scale Control */}
+              {previewWindowMode === "docked" && !isFullscreenModal && (
+                <div className="ui-toolbar" role="group" aria-label="Preview zoom">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDockedPreviewScale((s) => Math.max(0.6, Number((s - 0.1).toFixed(2))))
+                    }
+                    title="Shrink preview size"
+                    aria-label="Shrink preview size"
+                    className="ui-icon-btn h-7 w-7"
+                  >
+                    <Minus className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDockedPreviewScale(1.0)}
+                    title="Click to reset preview to Fit (100%)"
+                    className="h-7 rounded-md px-1.5 font-mono text-[11px] font-semibold text-zinc-200 hover:bg-zinc-800 hover:text-amber-300"
+                  >
+                    {Math.round(dockedPreviewScale * 100)}%
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDockedPreviewScale((s) => Math.min(1.8, Number((s + 0.1).toFixed(2))))
+                    }
+                    title="Enlarge preview size"
+                    aria-label="Enlarge preview size"
+                    className="ui-icon-btn h-7 w-7"
+                  >
+                    <Plus className="h-3 w-3" />
+                  </button>
+                </div>
+              )}
+
+              {/* Window Detachment Group: Float / Pop Out / 2nd Display */}
+              <div className="ui-toolbar" role="group" aria-label="Preview window mode">
+                <button
+                  type="button"
+                  onClick={handleToggleFloatingPreview}
+                  title="Detach preview into a draggable, freely resizable floating window"
+                  className={`inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-semibold transition-colors ${
+                    previewWindowMode === "floating"
+                      ? "bg-amber-400/20 text-amber-300"
+                      : "text-zinc-300 hover:bg-zinc-800 hover:text-white"
                   }`}
-              >
-                <ShieldCheck className="h-3.5 w-3.5" />
-                Safe Zone
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsFullscreenModal((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs font-semibold text-zinc-200 hover:border-amber-400 hover:text-amber-300"
-              >
-                {isFullscreenModal ? (
-                  <>
+                >
+                  <PictureInPicture2 className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">{previewWindowMode === "floating" ? "Dock" : "Float"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleOpenExternalPreview(false)}
+                  title="Pop out preview into a separate resizable OS window"
+                  className={`inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-semibold transition-colors ${
+                    previewWindowMode === "popout"
+                      ? "bg-emerald-500/20 text-emerald-300"
+                      : "text-zinc-300 hover:bg-zinc-800 hover:text-white"
+                  }`}
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Pop Out</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleOpenExternalPreview(true)}
+                  title="Send live preview to a Secondary Display / external monitor"
+                  className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-cyan-300 transition-colors hover:bg-cyan-500/15 hover:text-cyan-200"
+                >
+                  <Monitor className="h-3.5 w-3.5" />
+                  <span className="hidden md:inline">2nd Display</span>
+                </button>
+              </div>
+
+              {/* View Controls Group: Safe Zone / Theater / Fullscreen */}
+              <div className="ui-toolbar" role="group" aria-label="View options">
+                <button
+                  type="button"
+                  onClick={() => setShowTikTokSafeZone((prev) => !prev)}
+                  title="Toggle TikTok UI Safe-Zone Guide (won't appear in export)"
+                  aria-pressed={showTikTokSafeZone}
+                  className={`inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-semibold transition-colors ${showTikTokSafeZone
+                    ? "bg-sky-500/20 text-sky-300"
+                    : "text-zinc-400 hover:bg-zinc-800 hover:text-white"
+                    }`}
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  <span className="hidden lg:inline">Safe Zone</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (previewWindowMode !== "docked") handleDockPreviewBack();
+                    setIsFullscreenModal((prev) => !prev);
+                  }}
+                  title="Toggle Theater mode (F)"
+                  aria-pressed={isFullscreenModal}
+                  className={`inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-semibold transition-colors ${isFullscreenModal
+                    ? "bg-amber-400/20 text-amber-300"
+                    : "text-zinc-300 hover:bg-zinc-800 hover:text-white"
+                    }`}
+                >
+                  {isFullscreenModal ? (
                     <Minimize2 className="h-3.5 w-3.5" />
-                    Exit Theater
-                  </>
-                ) : (
-                  <>
+                  ) : (
                     <Maximize2 className="h-3.5 w-3.5" />
-                    Theater
-                  </>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={toggleFullscreenPreview}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-400/15 px-2.5 py-1 text-xs font-bold text-amber-300 hover:bg-amber-400/25"
-              >
-                <Expand className="h-3.5 w-3.5" />
-                Fullscreen
-              </button>
+                  )}
+                  <span className="hidden lg:inline">{isFullscreenModal ? "Exit" : "Theater"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleFullscreenPreview}
+                  title="Enter OS Fullscreen"
+                  className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-amber-300 transition-colors hover:bg-amber-400/15"
+                >
+                  <Expand className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Fullscreen</span>
+                </button>
+              </div>
             </div>
           </div>
 
-          {/* Center 9:16 Phone Monitor */}
-          <div className="relative my-2 flex flex-1 items-center justify-center w-full overflow-hidden">
-            {/* Soft Ambient Studio Radial Glow Behind Phone */}
-            <div className="pointer-events-none absolute h-72 w-72 rounded-full bg-amber-500/10 blur-3xl" />
-
-            {activePreviewTab === "canvas" ? (
-              <div
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setIsDraggingClip(true);
-                }}
-                onDragLeave={() => setIsDraggingClip(false)}
-                onDrop={handleDropClips}
-                className={`relative flex aspect-[9/16] flex-col items-center justify-center overflow-hidden rounded-[26px] border bg-black shadow-2xl transition-all ${isDraggingClip ? "border-amber-400 ring-2 ring-amber-400/40" : "border-zinc-800"
-                  } ${isFullscreenModal
-                    ? "h-[80vh] max-h-[820px]"
-                    : "h-full max-h-[430px] xl:max-h-[500px]"
+          {/* Center 9:16 Phone Monitor (Docked, Floating Resizable, or Popped Out to 2nd Display) */}
+          {(() => {
+            const isDetached = previewWindowMode !== "docked";
+            const monitorNode =
+              activePreviewTab === "canvas" ? (
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setIsDraggingClip(true);
+                  }}
+                  onDragLeave={() => setIsDraggingClip(false)}
+                  onDrop={handleDropClips}
+                  className={`relative flex aspect-[9/16] flex-col items-center justify-center overflow-hidden rounded-[22px] border bg-black shadow-2xl transition-all ${
+                    isDraggingClip ? "border-amber-400 ring-2 ring-amber-400/40" : "border-zinc-800"
+                  } ${
+                    isDetached
+                      ? "h-full max-h-full max-w-full"
+                      : isFullscreenModal
+                        ? "h-[84vh] max-h-[92vh]"
+                        : "h-full max-h-full"
                   }`}
-              >
+                  style={
+                    !isDetached && !isFullscreenModal && dockedPreviewScale !== 1.0
+                      ? {
+                          height: `${Math.round(dockedPreviewScale * 100)}%`,
+                          maxHeight: "none",
+                        }
+                      : undefined
+                  }
+                >
                 <div
                   ref={previewCardRef}
                   onPointerDown={(e) => {
@@ -8727,10 +9067,21 @@ export default function TikTokLyricsVideoEditor() {
                   </div>
                 )}
                 <div
-                  className={`relative flex aspect-[9/16] items-center justify-center overflow-hidden rounded-[26px] border border-zinc-800 bg-black shadow-2xl ${isFullscreenModal
-                    ? "h-[78vh] max-h-[820px]"
-                    : "h-full max-h-[410px] xl:max-h-[475px]"
-                    }`}
+                  className={`relative flex aspect-[9/16] items-center justify-center overflow-hidden rounded-[22px] border border-zinc-800 bg-black shadow-2xl ${
+                    isDetached
+                      ? "h-full max-h-full max-w-full"
+                      : isFullscreenModal
+                        ? "h-[82vh] max-h-[90vh]"
+                        : "h-full max-h-full"
+                  }`}
+                  style={
+                    !isDetached && !isFullscreenModal && dockedPreviewScale !== 1.0
+                      ? {
+                          height: `${Math.round(dockedPreviewScale * 100)}%`,
+                          maxHeight: "none",
+                        }
+                      : undefined
+                  }
                 >
                   {renderedVideoError ? (
                     <div className="flex flex-col items-center gap-2 p-4 text-center">
@@ -8786,14 +9137,110 @@ export default function TikTokLyricsVideoEditor() {
               <div className="text-xs text-zinc-400">
                 No rendered video selected yet. Render a video or open 🎬 Videos to preview.
               </div>
-            )}
-          </div>
+            );
+
+            const timecodeDisplay = `${formatTimecode(currentAudioTime)} / ${formatTimecode(
+              totalTimelineDuration
+            )}`;
+
+            return (
+              <>
+                <div
+                  className={`relative my-1.5 flex min-h-0 flex-1 w-full items-center justify-center ${
+                    !isDetached && dockedPreviewScale > 1.0 ? "overflow-auto" : "overflow-hidden"
+                  }`}
+                >
+                  {/* Soft Ambient Studio Radial Glow Behind Phone */}
+                  <div className="pointer-events-none absolute h-72 w-72 rounded-full bg-amber-500/10 blur-3xl" />
+
+                  {previewWindowMode === "docked" ? (
+                    monitorNode
+                  ) : (
+                    <div className="z-10 flex max-w-sm flex-col items-center gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/85 p-6 text-center shadow-2xl backdrop-blur">
+                      <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-cyan-400/40 bg-cyan-500/15 text-cyan-300">
+                        {previewWindowMode === "popout" ? (
+                          <Monitor className="h-5 w-5" />
+                        ) : (
+                          <PictureInPicture2 className="h-5 w-5 text-amber-300" />
+                        )}
+                      </div>
+                      <div>
+                        <div className="text-sm font-extrabold text-white">
+                          {previewWindowMode === "popout"
+                            ? `Preview Active on ${popoutScreenLabel}`
+                            : "Preview Detached in Floating Window"}
+                        </div>
+                        <p className="mt-1 text-xs text-zinc-400">
+                          {previewWindowMode === "popout"
+                            ? "Drag the external window to any display, resize freely, or press F inside it for Fullscreen."
+                            : "Drag the floating preview anywhere or resize it by its edges and corners."}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        {previewWindowMode === "popout" && (
+                          <button
+                            type="button"
+                            onClick={() => popoutWindow?.focus()}
+                            className="rounded-xl bg-cyan-400 px-3 py-1.5 text-xs font-extrabold text-zinc-950 transition hover:bg-cyan-300"
+                          >
+                            Focus Window
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={handleDockPreviewBack}
+                          className="rounded-xl border border-amber-400/50 bg-amber-400/15 px-3 py-1.5 text-xs font-bold text-amber-300 transition hover:bg-amber-400/25"
+                        >
+                          Dock Preview Back
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Floating In-App Draggable & Freely Resizable Preview Window */}
+                {previewWindowMode === "floating" && (
+                  <FloatingPreviewWindow
+                    rect={floatingPreviewRect}
+                    onChangeRect={setFloatingPreviewRect}
+                    isPlaying={isAudioPlaying}
+                    timecodeText={timecodeDisplay}
+                    onTogglePlay={toggleMasterPlayPause}
+                    onSendToSecondaryDisplay={() => handleOpenExternalPreview(true)}
+                    onDockBack={handleDockPreviewBack}
+                  >
+                    {monitorNode}
+                  </FloatingPreviewWindow>
+                )}
+
+                {/* External OS Window / Secondary Display Portal */}
+                {previewWindowMode === "popout" && popoutWindow && (
+                  <ExternalPreviewPortal
+                    popoutWindow={popoutWindow}
+                    screenLabel={popoutScreenLabel}
+                    isPlaying={isAudioPlaying}
+                    timecodeText={timecodeDisplay}
+                    showSafeZone={showTikTokSafeZone}
+                    onTogglePlay={toggleMasterPlayPause}
+                    onToggleSafeZone={() => setShowTikTokSafeZone((prev) => !prev)}
+                    onDockBack={handleDockPreviewBack}
+                    onWindowResized={() => setPopoutResizeTick((t) => t + 1)}
+                  >
+                    {monitorNode}
+                  </ExternalPreviewPortal>
+                )}
+              </>
+            );
+          })()}
 
           {/* Quick Zoom & Crop Controls directly under Live 9:16 Preview */}
           {activePreviewTab === "canvas" && (
-            <div className="relative z-10 mb-2 flex w-full max-w-3xl flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/85 px-3 py-1.5 text-[11px] backdrop-blur-md">
+            <div className="relative z-10 mb-1.5 flex w-full max-w-5xl flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800/80 bg-zinc-900/75 px-3 py-1.5 text-xs backdrop-blur-md">
               <div className="flex items-center gap-2">
-                <span className="font-semibold text-zinc-300">🔍 Zoom &amp; Crop</span>
+                <span className="inline-flex items-center gap-1.5 font-medium text-zinc-300">
+                  <Search className="h-3.5 w-3.5 text-zinc-400" />
+                  Crop Zoom
+                </span>
                 <button
                   type="button"
                   onClick={() =>
@@ -8801,9 +9248,10 @@ export default function TikTokLyricsVideoEditor() {
                   }
                   disabled={videoZoom <= 1.0}
                   title="Zoom out"
-                  className="flex h-6 w-6 items-center justify-center rounded-md border border-zinc-800 bg-zinc-900 font-bold text-zinc-300 transition hover:border-amber-400/50 hover:text-amber-300 disabled:opacity-40"
+                  aria-label="Zoom out video crop"
+                  className="ui-icon-btn h-6 w-6 border border-zinc-800 bg-zinc-950"
                 >
-                  -
+                  <Minus className="h-3 w-3" />
                 </button>
                 <input
                   type="range"
@@ -8813,7 +9261,7 @@ export default function TikTokLyricsVideoEditor() {
                   value={videoZoom}
                   onChange={(e) => setVideoZoom(parseFloat(e.target.value))}
                   aria-label="Preview Zoom & Crop"
-                  className="w-28 sm:w-36 accent-amber-400"
+                  className="w-24 sm:w-36"
                 />
                 <button
                   type="button"
@@ -8822,18 +9270,19 @@ export default function TikTokLyricsVideoEditor() {
                   }
                   disabled={videoZoom >= 2.5}
                   title="Zoom in"
-                  className="flex h-6 w-6 items-center justify-center rounded-md border border-zinc-800 bg-zinc-900 font-bold text-zinc-300 transition hover:border-amber-400/50 hover:text-amber-300 disabled:opacity-40"
+                  aria-label="Zoom in video crop"
+                  className="ui-icon-btn h-6 w-6 border border-zinc-800 bg-zinc-950"
                 >
-                  +
+                  <Plus className="h-3 w-3" />
                 </button>
-                <span className="min-w-[42px] font-mono font-bold text-amber-300">
+                <span className="min-w-[40px] font-mono text-[11px] font-semibold text-amber-300">
                   {videoZoom.toFixed(2)}x
                 </span>
               </div>
 
               <div className="flex items-center gap-2">
-                <span className="rounded-md bg-zinc-900 px-2 py-0.5 font-mono text-[10px] text-zinc-400">
-                  ✥ {videoPosXPercent}% • {videoPosYPercent}%
+                <span className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-0.5 font-mono text-[11px] text-zinc-400">
+                  X {videoPosXPercent}% · Y {videoPosYPercent}%
                 </span>
                 {(videoZoom > 1.01 || videoPosXPercent !== 50 || videoPosYPercent !== 50) && (
                   <button
@@ -8842,9 +9291,9 @@ export default function TikTokLyricsVideoEditor() {
                       setVideoZoom(1.0);
                       setVideoPosXPercent(50);
                       setVideoPosYPercent(50);
-                      showToast("🎯 Zoom & crop reset to default (1.00x, 50%, 50%)");
+                      showToast("Zoom and crop reset to default (1.00x, 50%, 50%)");
                     }}
-                    className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-300 transition hover:bg-amber-500/20"
+                    className="ui-btn-secondary h-6 px-2 text-[11px] text-amber-300"
                   >
                     Reset Crop
                   </button>
@@ -8854,7 +9303,7 @@ export default function TikTokLyricsVideoEditor() {
           )}
 
           {/* Synchronized Player Transport Bar below Preview */}
-          <div className="relative z-10 flex w-full max-w-3xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-800/90 bg-zinc-950/90 px-4 py-2 shadow-xl backdrop-blur-md">
+          <div className="relative z-10 flex w-full max-w-5xl flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-zinc-800/80 bg-zinc-900/85 px-3 py-2 shadow-xl backdrop-blur-md">
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
@@ -8865,47 +9314,50 @@ export default function TikTokLyricsVideoEditor() {
                     ? "Play / Pause (Space)"
                     : "Upload a video clip or load a song to play"
                 }
-                className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-amber-300 to-amber-500 text-black shadow-md shadow-amber-500/20 transition hover:brightness-105 disabled:opacity-40"
+                aria-label={isAudioPlaying ? "Pause playback" : "Start playback"}
+                className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-400 text-zinc-950 shadow-sm shadow-amber-500/20 transition-colors hover:bg-amber-300 disabled:opacity-40"
               >
-                {isAudioPlaying ? <Pause className="h-4 w-4 fill-current" /> : <Play className="h-4 w-4 fill-current ml-0.5" />}
+                {isAudioPlaying ? <Pause className="h-4 w-4 fill-current" /> : <Play className="ml-0.5 h-4 w-4 fill-current" />}
               </button>
-              <button
-                type="button"
-                disabled={!songPreviewUrl && visualClips.length === 0}
-                onClick={() => seekAudioTo(getActivePlayheadSec() - 1)}
-                title="Step back 1s (←)"
-                className="rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] font-medium text-zinc-300 hover:border-zinc-700 hover:text-white disabled:opacity-40"
-              >
-                -1s
-              </button>
-              <button
-                type="button"
-                disabled={!songPreviewUrl && visualClips.length === 0}
-                onClick={() => seekAudioTo(getActivePlayheadSec() - 0.1)}
-                title="Nudge back 0.1s (Shift+←)"
-                className="rounded-lg border border-zinc-800 bg-zinc-900 px-1.5 py-1 font-mono text-[10px] font-medium text-zinc-400 hover:border-zinc-700 hover:text-white disabled:opacity-40"
-              >
-                -0.1
-              </button>
-              <button
-                type="button"
-                disabled={!songPreviewUrl && visualClips.length === 0}
-                onClick={() => seekAudioTo(getActivePlayheadSec() + 0.1)}
-                title="Nudge forward 0.1s (Shift+→)"
-                className="rounded-lg border border-zinc-800 bg-zinc-900 px-1.5 py-1 font-mono text-[10px] font-medium text-zinc-400 hover:border-zinc-700 hover:text-white disabled:opacity-40"
-              >
-                +0.1
-              </button>
-              <button
-                type="button"
-                disabled={!songPreviewUrl && visualClips.length === 0}
-                onClick={() => seekAudioTo(getActivePlayheadSec() + 1)}
-                title="Step forward 1s (→)"
-                className="rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] font-medium text-zinc-300 hover:border-zinc-700 hover:text-white disabled:opacity-40"
-              >
-                +1s
-              </button>
-              <span className="tabular-timecode rounded-lg border border-zinc-800/90 bg-zinc-900/90 px-2.5 py-1 font-mono text-xs font-bold text-amber-300">
+              <div className="ui-toolbar" role="group" aria-label="Seek controls">
+                <button
+                  type="button"
+                  disabled={!songPreviewUrl && visualClips.length === 0}
+                  onClick={() => seekAudioTo(getActivePlayheadSec() - 1)}
+                  title="Step back 1s (←)"
+                  className="h-7 rounded-md px-2 text-[11px] font-medium text-zinc-300 hover:bg-zinc-800 hover:text-white disabled:opacity-40"
+                >
+                  -1s
+                </button>
+                <button
+                  type="button"
+                  disabled={!songPreviewUrl && visualClips.length === 0}
+                  onClick={() => seekAudioTo(getActivePlayheadSec() - 0.1)}
+                  title="Nudge back 0.1s (Shift+←)"
+                  className="hidden h-7 rounded-md px-1.5 font-mono text-[10px] font-medium text-zinc-400 hover:bg-zinc-800 hover:text-white disabled:opacity-40 sm:inline-flex sm:items-center"
+                >
+                  -0.1
+                </button>
+                <button
+                  type="button"
+                  disabled={!songPreviewUrl && visualClips.length === 0}
+                  onClick={() => seekAudioTo(getActivePlayheadSec() + 0.1)}
+                  title="Nudge forward 0.1s (Shift+→)"
+                  className="hidden h-7 rounded-md px-1.5 font-mono text-[10px] font-medium text-zinc-400 hover:bg-zinc-800 hover:text-white disabled:opacity-40 sm:inline-flex sm:items-center"
+                >
+                  +0.1
+                </button>
+                <button
+                  type="button"
+                  disabled={!songPreviewUrl && visualClips.length === 0}
+                  onClick={() => seekAudioTo(getActivePlayheadSec() + 1)}
+                  title="Step forward 1s (→)"
+                  className="h-7 rounded-md px-2 text-[11px] font-medium text-zinc-300 hover:bg-zinc-800 hover:text-white disabled:opacity-40"
+                >
+                  +1s
+                </button>
+              </div>
+              <span className="tabular-timecode rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1 font-mono text-xs font-semibold text-amber-300">
                 {formatTimecode(currentAudioTime)}{" "}
                 <span className="text-zinc-500">/ {formatTimecode(totalTimelineDuration)}</span>
               </span>
@@ -8919,43 +9371,46 @@ export default function TikTokLyricsVideoEditor() {
               step="0.05"
               value={currentAudioTime}
               onChange={(e) => seekAudioTo(parseFloat(e.target.value))}
-              className="flex-1 min-w-[120px] accent-amber-400 cursor-pointer"
+              aria-label="Timeline playback position"
+              className="min-w-[120px] flex-1"
             />
 
-            <div className="flex items-center gap-2 text-[11px]">
+            <div className="flex items-center gap-1.5 text-xs">
               {isBlurPulseActive && (
-                <span className="rounded-lg border border-fuchsia-400/70 bg-fuchsia-500/25 px-2 py-1 font-bold text-fuchsia-200 animate-pulse">
-                  💧 BLUR ACTIVE
+                <span className="ui-chip border-fuchsia-400/50 bg-fuchsia-500/15 text-fuchsia-200">
+                  Blur Pulse
                 </span>
               )}
               {isFadeInActiveNow && (
-                <span className="rounded-lg border border-sky-400/50 bg-sky-500/20 px-2 py-1 font-semibold text-sky-200">
-                  🌅 FADE IN
+                <span className="ui-chip border-sky-400/40 bg-sky-500/15 text-sky-200">
+                  Fade In
                 </span>
               )}
               {isFadeOutActiveNow && (
-                <span className="rounded-lg border border-orange-400/50 bg-orange-500/20 px-2 py-1 font-semibold text-orange-200">
-                  🌇 FADE OUT
+                <span className="ui-chip border-orange-400/40 bg-orange-500/15 text-orange-200">
+                  Fade Out
                 </span>
               )}
               {activeSyncedLine ? (
-                <span className="max-w-[180px] truncate rounded-lg bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 font-medium text-emerald-300">
-                  ● {activeSyncedLine.text}
+                <span className="hidden max-w-[190px] truncate rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300 sm:inline-block">
+                  {activeSyncedLine.text}
                 </span>
               ) : (
-                <span className="text-zinc-400">
+                <span className="hidden text-[11px] text-zinc-400 md:inline">
                   {songPreviewUrl
-                    ? "Ready to Play"
+                    ? "Ready to play"
                     : visualClips.length > 0
-                      ? "Video Ready • Space to Play"
-                      : "Load Video or Song"}
+                      ? "Press Space to play"
+                      : "Load video or song"}
                 </span>
               )}
               <button
                 type="button"
                 onClick={() => setShowShortcutsHelp((prev) => !prev)}
                 title="Keyboard Shortcuts"
-                className={`rounded-lg border p-1.5 transition ${showShortcutsHelp
+                aria-label="Toggle keyboard shortcuts"
+                aria-expanded={showShortcutsHelp}
+                className={`ui-icon-btn border ${showShortcutsHelp
                   ? "border-amber-400/50 bg-amber-400/15 text-amber-300"
                   : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-white"
                   }`}
@@ -8986,43 +9441,78 @@ export default function TikTokLyricsVideoEditor() {
         </main>
       </div>
 
+      {/* DRAGGABLE HORIZONTAL SPLITTER: Resize Preview Stage vs Multi-Track Timeline */}
+      <div
+        role="separator"
+        aria-orientation="horizontal"
+        title="Drag up or down to resize the Preview Monitor and Timeline"
+        onPointerDown={(e) => {
+          e.preventDefault();
+          timelineSplitDragRef.current = { startY: e.clientY, origH: timelineHeightPx };
+          setIsDraggingTimelineSplit(true);
+        }}
+        onDoubleClick={() => setTimelineHeightPx(244)}
+        className={`group relative flex h-2 shrink-0 cursor-row-resize items-center justify-center border-t transition-colors select-none ${
+          isDraggingTimelineSplit
+            ? "border-amber-400 bg-amber-400/25"
+            : "border-zinc-800 bg-zinc-950 hover:border-amber-400/60 hover:bg-zinc-900"
+        }`}
+      >
+        <div
+          className={`h-1 w-14 rounded-full transition-colors ${
+            isDraggingTimelineSplit
+              ? "bg-amber-400"
+              : "bg-zinc-700 group-hover:bg-amber-400/80"
+          }`}
+        />
+      </div>
+
       {/* BOTTOM DOCK: ALWAYS-VISIBLE MULTI-TRACK TIMELINE EDITOR */}
-      <section className="flex h-72 sm:h-80 shrink-0 flex-col border-t border-zinc-800 bg-zinc-900/95">
+      <section
+        className="flex min-h-[240px] shrink-0 flex-col bg-zinc-950 lg:min-h-0"
+        style={{ height: `${timelineHeightPx}px` }}
+      >
         {/* Timeline Top Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 px-4 py-2 text-xs">
-          <div className="flex items-center gap-2">
-            <span className="font-extrabold uppercase tracking-wider text-amber-400">
-              ⏱ Multi-Track Timeline
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 bg-zinc-900/50 px-3 py-1.5 text-xs sm:px-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-300">
+              <Clock className="h-3.5 w-3.5 text-amber-400" />
+              Timeline
             </span>
-            <div className="inline-flex rounded-lg border border-zinc-800 bg-zinc-950 p-0.5">
+            <div className="ui-toolbar" role="tablist" aria-label="Timeline view">
               <button
                 type="button"
+                role="tab"
+                aria-selected={timelineViewMode === "visual"}
                 onClick={() => setTimelineViewMode("visual")}
-                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${timelineViewMode === "visual"
-                  ? "bg-amber-400 text-black"
-                  : "text-zinc-400 hover:text-white"
+                className={`h-7 rounded-lg px-2.5 text-[11px] font-semibold transition-colors ${timelineViewMode === "visual"
+                  ? "bg-zinc-800 text-white shadow-sm"
+                  : "text-zinc-400 hover:text-zinc-100"
                   }`}
               >
-                📊 Visual Tracks
+                Visual Tracks
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={timelineViewMode === "list"}
                 onClick={() => setTimelineViewMode("list")}
-                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${timelineViewMode === "list"
-                  ? "bg-amber-400 text-black"
-                  : "text-zinc-400 hover:text-white"
+                className={`h-7 rounded-lg px-2.5 text-[11px] font-semibold transition-colors ${timelineViewMode === "list"
+                  ? "bg-zinc-800 text-white shadow-sm"
+                  : "text-zinc-400 hover:text-zinc-100"
                   }`}
               >
-                📝 Caption Timing Table ({editableTimeline.length})
+                Timing Table ({editableTimeline.length})
               </button>
             </div>
 
             <button
               type="button"
               onClick={handleAddCaptionLine}
-              className="rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-[11px] font-semibold text-zinc-200 hover:border-amber-400 hover:text-amber-300"
+              className="ui-btn-secondary h-7 px-2.5 text-[11px]"
             >
-              + Add Line at {formatTimecode(currentAudioTime)}
+              <Plus className="h-3 w-3" />
+              Add Line at {formatTimecode(currentAudioTime)}
             </button>
 
             <button
@@ -9030,7 +9520,7 @@ export default function TikTokLyricsVideoEditor() {
               disabled={editableTimeline.length === 0}
               onClick={() => handleSplitCaptionAtPlayhead()}
               title="Split the caption under the playhead into two lines"
-              className="inline-flex items-center gap-1 rounded-lg border border-amber-400/40 bg-amber-400/15 px-2.5 py-1 text-[11px] font-bold text-amber-300 hover:bg-amber-400/25 disabled:opacity-40"
+              className="ui-btn-secondary h-7 border-amber-400/35 bg-amber-400/10 px-2.5 text-[11px] text-amber-300 hover:bg-amber-400/20"
             >
               <Scissors className="h-3 w-3" />
               Split Caption

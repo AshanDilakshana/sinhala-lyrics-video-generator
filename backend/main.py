@@ -627,7 +627,13 @@ async def probe_visual_clip_qualities_endpoint(
     """Inspect available video qualities/resolutions for a pasted TikTok/YouTube URL."""
     clean_url = (video_url or "").strip()
     if not clean_url:
-        return {"title": "", "qualities": [{"value": "best", "label": "✨ Best Available (Auto)"}]}
+        return {
+            "title": "",
+            "qualities": [
+                {"value": "1080", "label": "1080p Full HD (Default)"},
+                {"value": "best", "label": "Best Available (Original)"},
+            ],
+        }
     return await probe_video_qualities(clean_url)
 
 
@@ -636,7 +642,7 @@ async def fetch_visual_clip_endpoint(
     request: Request,
     video_url: str = Form(...),
     progress_id: str = Form(default=""),
-    quality: str = Form(default="best"),
+    quality: str = Form(default="1080"),
     include_audio: bool = Form(default=True),
     language: str = Form(default="si"),
     song_name: str = Form(default=""),
@@ -679,9 +685,12 @@ async def fetch_visual_clip_endpoint(
     )
 
     try:
-        from backend.services.media_service import get_media_duration
+        from backend.services.media_service import (
+            ensure_downloaded_video_quality,
+            get_media_duration,
+        )
 
-        clean_q = (quality or "best").strip()
+        clean_q = (quality or "1080").strip()
         max_height = int(clean_q) if clean_q.isdigit() else None
 
         downloaded_path, meta = await download_media_from_url(
@@ -691,6 +700,18 @@ async def fetch_visual_clip_endpoint(
             audio_only=False,
             progress_cb=_on_download_progress,
             max_height=max_height,
+        )
+        if await request.is_disconnected():
+            shutil.rmtree(clip_dir, ignore_errors=True)
+            _FETCH_CLIP_PROGRESS.pop(safe_pid, None)
+            raise HTTPException(status_code=499, detail="Video fetching stopped by user.")
+
+        # Guarantee crisp 1080p H.264 MP4 when 1080p or Best is chosen (respect lower explicit resolutions)
+        target_q = max_height if max_height else 1080
+        downloaded_path, video_stream_info = await ensure_downloaded_video_quality(
+            downloaded_path,
+            target_quality=target_q,
+            progress_cb=_on_download_progress,
         )
         if await request.is_disconnected():
             shutil.rmtree(clip_dir, ignore_errors=True)
@@ -838,6 +859,11 @@ async def fetch_visual_clip_endpoint(
         except Exception:
             pass
 
+        vid_w = int(video_stream_info.get("width") or 0)
+        vid_h = int(video_stream_info.get("height") or 0)
+        vid_short = min(vid_w, vid_h) if vid_w > 0 and vid_h > 0 else 0
+        res_label = f"{vid_short}p ({vid_w}×{vid_h})" if vid_short > 0 else ""
+
         _set_progress(
             100,
             (
@@ -857,6 +883,11 @@ async def fetch_visual_clip_endpoint(
                 or downloaded_path.stem
             ),
             "duration": round(duration, 2),
+            "video_width": vid_w,
+            "video_height": vid_h,
+            "video_codec": str(video_stream_info.get("codec") or ""),
+            "resolution_label": res_label,
+            "upscaled_to_1080p": bool(video_stream_info.get("upscaled", False)),
             "clip_url": f"/api/fetched-clip/{clip_id}",
             "song": song_payload,
             "audio_warning": audio_warning,
