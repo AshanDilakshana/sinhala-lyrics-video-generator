@@ -18,6 +18,10 @@ import VideoTemplatesPanel, {
   VideoFrameLayout,
   VideoTemplatePreset,
 } from "../components/VideoTemplatesPanel";
+import {
+  DualPhotoFilterPreset,
+  DualPhotoOverlayCanvas,
+} from "../components/DualPhotoOverlayCanvas";
 import { API_BASE } from "../lib/apiBase";
 import {
   PROJECT_STORAGE_KEY,
@@ -1073,6 +1077,61 @@ export default function TikTokLyricsVideoEditor() {
   const [watermarkPosYPercent, setWatermarkPosYPercent] = useState<number>(98);
   const [fadeInOut, setFadeInOut] = useState<boolean>(true);
 
+  // 6B. Dual Photo Cutout Overlay State
+  const [dualOverlayMaskId, setDualOverlayMaskId] = useState<string>("classic_torn_paper");
+  const [dualTopPhotoFile, setDualTopPhotoFile] = useState<File | null>(null);
+  const [dualTopPhotoPreviewUrl, setDualTopPhotoPreviewUrl] = useState<string | null>(null);
+  const [dualBottomPhotoFile, setDualBottomPhotoFile] = useState<File | null>(null);
+  const [dualBottomPhotoPreviewUrl, setDualBottomPhotoPreviewUrl] = useState<string | null>(null);
+  const [dualTopScale, setDualTopScale] = useState<number>(1.0);
+  const [dualTopOffsetX, setDualTopOffsetX] = useState<number>(0);
+  const [dualTopOffsetY, setDualTopOffsetY] = useState<number>(0);
+  const [dualBottomScale, setDualBottomScale] = useState<number>(1.0);
+  const [dualBottomOffsetX, setDualBottomOffsetX] = useState<number>(0);
+  const [dualBottomOffsetY, setDualBottomOffsetY] = useState<number>(0);
+  const [dualEdgeShadow, setDualEdgeShadow] = useState<boolean>(true);
+  const [dualEdgeBorderPx, setDualEdgeBorderPx] = useState<number>(0);
+  const [dualEdgeBorderColor, setDualEdgeBorderColor] = useState<string>("#f8fafc");
+  const [dualTopBrightness, setDualTopBrightness] = useState<number>(0);
+  const [dualBottomBrightness, setDualBottomBrightness] = useState<number>(0);
+  const [dualTopFilter, setDualTopFilter] = useState<DualPhotoFilterPreset>("original");
+  const [dualBottomFilter, setDualBottomFilter] = useState<DualPhotoFilterPreset>("original");
+
+  useEffect(() => {
+    if (!dualTopPhotoFile) {
+      setDualTopPhotoPreviewUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(dualTopPhotoFile);
+    setDualTopPhotoPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [dualTopPhotoFile]);
+
+  useEffect(() => {
+    if (!dualBottomPhotoFile) {
+      setDualBottomPhotoPreviewUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(dualBottomPhotoFile);
+    setDualBottomPhotoPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [dualBottomPhotoFile]);
+
+  const handleSwapDualPhotos = () => {
+    setDualTopPhotoFile(dualBottomPhotoFile);
+    setDualBottomPhotoFile(dualTopPhotoFile);
+    setDualTopScale(dualBottomScale);
+    setDualBottomScale(dualTopScale);
+    setDualTopOffsetX(dualBottomOffsetX);
+    setDualBottomOffsetX(dualTopOffsetX);
+    setDualTopOffsetY(dualBottomOffsetY);
+    setDualBottomOffsetY(dualTopOffsetY);
+    setDualTopBrightness(dualBottomBrightness);
+    setDualBottomBrightness(dualTopBrightness);
+    setDualTopFilter(dualBottomFilter);
+    setDualBottomFilter(dualTopFilter);
+  };
+
   // 7. Preview & Render Job State
   const [activePreviewTab, setActivePreviewTab] = useState<"canvas" | "rendered">("canvas");
   const [previewWindowMode, setPreviewWindowMode] = useState<PreviewWindowMode>("docked");
@@ -1383,6 +1442,20 @@ export default function TikTokLyricsVideoEditor() {
 
       // Restore all VideoEditConfig settings
       if (typeof cfg.frame_layout === "string") setFrameLayout(cfg.frame_layout as FrameLayout);
+      if (typeof cfg.dual_overlay_mask_id === "string") setDualOverlayMaskId(cfg.dual_overlay_mask_id);
+      if (typeof cfg.dual_top_scale === "number") setDualTopScale(cfg.dual_top_scale);
+      if (typeof cfg.dual_top_offset_x === "number") setDualTopOffsetX(cfg.dual_top_offset_x);
+      if (typeof cfg.dual_top_offset_y === "number") setDualTopOffsetY(cfg.dual_top_offset_y);
+      if (typeof cfg.dual_bottom_scale === "number") setDualBottomScale(cfg.dual_bottom_scale);
+      if (typeof cfg.dual_bottom_offset_x === "number") setDualBottomOffsetX(cfg.dual_bottom_offset_x);
+      if (typeof cfg.dual_bottom_offset_y === "number") setDualBottomOffsetY(cfg.dual_bottom_offset_y);
+      if (typeof cfg.dual_edge_shadow === "boolean") setDualEdgeShadow(cfg.dual_edge_shadow);
+      if (typeof cfg.dual_edge_border_px === "number") setDualEdgeBorderPx(cfg.dual_edge_border_px);
+      if (typeof cfg.dual_edge_border_color === "string") setDualEdgeBorderColor(cfg.dual_edge_border_color);
+      if (typeof cfg.dual_top_brightness === "number") setDualTopBrightness(cfg.dual_top_brightness);
+      if (typeof cfg.dual_bottom_brightness === "number") setDualBottomBrightness(cfg.dual_bottom_brightness);
+      if (typeof cfg.dual_top_filter === "string") setDualTopFilter(cfg.dual_top_filter as DualPhotoFilterPreset);
+      if (typeof cfg.dual_bottom_filter === "string") setDualBottomFilter(cfg.dual_bottom_filter as DualPhotoFilterPreset);
       if (typeof cfg.color_grade === "string") setColorGrade(cfg.color_grade as ColorGradePreset);
       if (typeof cfg.style_preset === "string") setStylePreset(cfg.style_preset as StylePreset);
       if (typeof cfg.lyric_transition === "string") setLyricTransition(cfg.lyric_transition as LyricTransition);
@@ -1852,6 +1925,20 @@ export default function TikTokLyricsVideoEditor() {
           if (typeof s.watermarkPosXPercent === "number") setWatermarkPosXPercent(s.watermarkPosXPercent);
           if (typeof s.watermarkPosYPercent === "number") setWatermarkPosYPercent(s.watermarkPosYPercent);
           if (typeof s.fadeInOut === "boolean") setFadeInOut(s.fadeInOut);
+          if (typeof s.dualOverlayMaskId === "string") setDualOverlayMaskId(s.dualOverlayMaskId);
+          if (typeof s.dualTopScale === "number") setDualTopScale(s.dualTopScale);
+          if (typeof s.dualTopOffsetX === "number") setDualTopOffsetX(s.dualTopOffsetX);
+          if (typeof s.dualTopOffsetY === "number") setDualTopOffsetY(s.dualTopOffsetY);
+          if (typeof s.dualBottomScale === "number") setDualBottomScale(s.dualBottomScale);
+          if (typeof s.dualBottomOffsetX === "number") setDualBottomOffsetX(s.dualBottomOffsetX);
+          if (typeof s.dualBottomOffsetY === "number") setDualBottomOffsetY(s.dualBottomOffsetY);
+          if (typeof s.dualEdgeShadow === "boolean") setDualEdgeShadow(s.dualEdgeShadow);
+          if (typeof s.dualEdgeBorderPx === "number") setDualEdgeBorderPx(s.dualEdgeBorderPx);
+          if (typeof s.dualEdgeBorderColor === "string") setDualEdgeBorderColor(s.dualEdgeBorderColor);
+          if (typeof s.dualTopBrightness === "number") setDualTopBrightness(s.dualTopBrightness);
+          if (typeof s.dualBottomBrightness === "number") setDualBottomBrightness(s.dualBottomBrightness);
+          if (typeof s.dualTopFilter === "string") setDualTopFilter(s.dualTopFilter as DualPhotoFilterPreset);
+          if (typeof s.dualBottomFilter === "string") setDualBottomFilter(s.dualBottomFilter as DualPhotoFilterPreset);
           if (typeof s.activeDraftFilename === "string" || s.activeDraftFilename === null) {
             setActiveDraftFilename(s.activeDraftFilename);
           }
@@ -1987,6 +2074,20 @@ export default function TikTokLyricsVideoEditor() {
       watermarkPosXPercent,
       watermarkPosYPercent,
       fadeInOut,
+      dualOverlayMaskId,
+      dualTopScale,
+      dualTopOffsetX,
+      dualTopOffsetY,
+      dualBottomScale,
+      dualBottomOffsetX,
+      dualBottomOffsetY,
+      dualEdgeShadow,
+      dualEdgeBorderPx,
+      dualEdgeBorderColor,
+      dualTopBrightness,
+      dualBottomBrightness,
+      dualTopFilter,
+      dualBottomFilter,
       activeDraftFilename,
       activePreviewTab,
       job,
@@ -2064,6 +2165,20 @@ export default function TikTokLyricsVideoEditor() {
     watermarkPosXPercent,
     watermarkPosYPercent,
     fadeInOut,
+    dualOverlayMaskId,
+    dualTopScale,
+    dualTopOffsetX,
+    dualTopOffsetY,
+    dualBottomScale,
+    dualBottomOffsetX,
+    dualBottomOffsetY,
+    dualEdgeShadow,
+    dualEdgeBorderPx,
+    dualEdgeBorderColor,
+    dualTopBrightness,
+    dualBottomBrightness,
+    dualTopFilter,
+    dualBottomFilter,
     activeDraftFilename,
     activePreviewTab,
     job,
@@ -4153,6 +4268,28 @@ export default function TikTokLyricsVideoEditor() {
       formData.append("audio_max_duration_sec", String(audioMaxDurationSec));
       formData.append("fade_in_out", String(fadeInOut));
       formData.append("audio_fade", String(audioFade));
+      if (frameLayout === "dual_photo_overlay") {
+        if (dualTopPhotoFile) {
+          formData.append("dual_top_photo", dualTopPhotoFile);
+        }
+        if (dualBottomPhotoFile) {
+          formData.append("dual_bottom_photo", dualBottomPhotoFile);
+        }
+        formData.append("dual_overlay_mask_id", dualOverlayMaskId);
+        formData.append("dual_top_scale", String(dualTopScale));
+        formData.append("dual_top_offset_x", String(dualTopOffsetX));
+        formData.append("dual_top_offset_y", String(dualTopOffsetY));
+        formData.append("dual_bottom_scale", String(dualBottomScale));
+        formData.append("dual_bottom_offset_x", String(dualBottomOffsetX));
+        formData.append("dual_bottom_offset_y", String(dualBottomOffsetY));
+        formData.append("dual_edge_shadow", String(dualEdgeShadow));
+        formData.append("dual_edge_border_px", String(dualEdgeBorderPx));
+        formData.append("dual_edge_border_color", dualEdgeBorderColor);
+        formData.append("dual_top_brightness", String(dualTopBrightness));
+        formData.append("dual_bottom_brightness", String(dualBottomBrightness));
+        formData.append("dual_top_filter", dualTopFilter);
+        formData.append("dual_bottom_filter", dualBottomFilter);
+      }
       formData.append("is_draft", String(asDraft));
       if (activeDraftFilename) {
         formData.append("source_draft_filename", activeDraftFilename);
@@ -5045,7 +5182,9 @@ export default function TikTokLyricsVideoEditor() {
     stylePreset === "neon_cyan";
 
   const referenceRenderWidth =
-    frameLayout === "fullscreen_vertical" || frameLayout === "cinema_widescreen"
+    frameLayout === "fullscreen_vertical" ||
+    frameLayout === "cinema_widescreen" ||
+    frameLayout === "dual_photo_overlay"
       ? 1080
       : frameLayout === "polaroid_cinema" || frameLayout === "neon_glow_frame"
         ? 900
@@ -5102,11 +5241,13 @@ export default function TikTokLyricsVideoEditor() {
       ? liveCaptionGlowShadow.replace(/,\s*$/, "") || "none"
       : `${liveCaptionGlowShadow}${baseCaptionShadow}`;
   const liveCaptionPaddingInline =
-    frameLayout === "fullscreen_vertical" || frameLayout === "cinema_widescreen"
+    frameLayout === "fullscreen_vertical" ||
+    frameLayout === "cinema_widescreen" ||
+    frameLayout === "dual_photo_overlay"
       ? Math.max(12, Math.round(110 * liveCanvasScale))
       : Math.max(4, Math.round(30 * liveCanvasScale));
   const liveCaptionTopPct =
-    frameLayout === "fullscreen_vertical"
+    frameLayout === "fullscreen_vertical" || frameLayout === "dual_photo_overlay"
       ? 8.333 + (textPosYPercent / 100) * 83.333
       : textPosYPercent;
 
@@ -5394,6 +5535,62 @@ export default function TikTokLyricsVideoEditor() {
             <VideoTemplatesPanel
               activeFrameLayout={frameLayout}
               onSelectTemplate={handleApplyVideoTemplate}
+              dualOverlay={{
+                apiBase: API_BASE,
+                maskId: dualOverlayMaskId,
+                onChangeMaskId: setDualOverlayMaskId,
+                topPhotoPreviewUrl: dualTopPhotoPreviewUrl,
+                topPhotoName: dualTopPhotoFile?.name ?? null,
+                onPickTopPhoto: setDualTopPhotoFile,
+                onClearTopPhoto: () => setDualTopPhotoFile(null),
+                topScale: dualTopScale,
+                onChangeTopScale: setDualTopScale,
+                topOffsetX: dualTopOffsetX,
+                onChangeTopOffsetX: setDualTopOffsetX,
+                topOffsetY: dualTopOffsetY,
+                onChangeTopOffsetY: setDualTopOffsetY,
+                onResetTopTransform: () => {
+                  setDualTopScale(1.0);
+                  setDualTopOffsetX(0);
+                  setDualTopOffsetY(0);
+                },
+                bottomPhotoPreviewUrl: dualBottomPhotoPreviewUrl,
+                bottomPhotoName: dualBottomPhotoFile?.name ?? null,
+                onPickBottomPhoto: setDualBottomPhotoFile,
+                onClearBottomPhoto: () => setDualBottomPhotoFile(null),
+                bottomScale: dualBottomScale,
+                onChangeBottomScale: setDualBottomScale,
+                bottomOffsetX: dualBottomOffsetX,
+                onChangeBottomOffsetX: setDualBottomOffsetX,
+                bottomOffsetY: dualBottomOffsetY,
+                onChangeBottomOffsetY: setDualBottomOffsetY,
+                onResetBottomTransform: () => {
+                  setDualBottomScale(1.0);
+                  setDualBottomOffsetX(0);
+                  setDualBottomOffsetY(0);
+                },
+                onSwapPhotos: handleSwapDualPhotos,
+                edgeShadow: dualEdgeShadow,
+                onChangeEdgeShadow: setDualEdgeShadow,
+                edgeBorderPx: dualEdgeBorderPx,
+                onChangeEdgeBorderPx: setDualEdgeBorderPx,
+                edgeBorderColor: dualEdgeBorderColor,
+                onChangeEdgeBorderColor: setDualEdgeBorderColor,
+                topBrightness: dualTopBrightness,
+                onChangeTopBrightness: setDualTopBrightness,
+                bottomBrightness: dualBottomBrightness,
+                onChangeBottomBrightness: setDualBottomBrightness,
+                topFilter: dualTopFilter,
+                onChangeTopFilter: setDualTopFilter,
+                bottomFilter: dualBottomFilter,
+                onChangeBottomFilter: setDualBottomFilter,
+                onResetPhotoLooks: () => {
+                  setDualTopBrightness(0);
+                  setDualBottomBrightness(0);
+                  setDualTopFilter("original");
+                  setDualBottomFilter("original");
+                },
+              }}
             />
           )}
 
@@ -7804,6 +8001,9 @@ export default function TikTokLyricsVideoEditor() {
                     <option value="fullscreen_vertical">
                       Fullscreen Vertical 9:16 (No Borders)
                     </option>
+                    <option value="dual_photo_overlay">
+                      Dual Photo Cutout (Top &amp; Bottom + Torn Video Window)
+                    </option>
                   </select>
                 </div>
 
@@ -8842,16 +9042,25 @@ export default function TikTokLyricsVideoEditor() {
                               borderBottom: "1.5px solid rgba(251,191,36,0.55)",
                             }
                           : {
-                              width: frameLayout === "fullscreen_vertical" ? "100%" : "85.185%",
+                              width:
+                                frameLayout === "fullscreen_vertical" ||
+                                frameLayout === "dual_photo_overlay"
+                                  ? "100%"
+                                  : "85.185%",
                               aspectRatio:
                                 frameLayout === "rounded_square_card"
                                   ? "1 / 1"
                                   : frameLayout === "rounded_portrait_card"
                                     ? "4 / 5"
                                     : "9 / 16",
-                              height: frameLayout === "fullscreen_vertical" ? "100%" : "auto",
+                              height:
+                                frameLayout === "fullscreen_vertical" ||
+                                frameLayout === "dual_photo_overlay"
+                                  ? "100%"
+                                  : "auto",
                               borderRadius: `${
-                                frameLayout === "fullscreen_vertical"
+                                frameLayout === "fullscreen_vertical" ||
+                                frameLayout === "dual_photo_overlay"
                                   ? 0
                                   : Math.round(cornerRadius * liveCanvasScale)
                               }px`,
@@ -8916,6 +9125,28 @@ export default function TikTokLyricsVideoEditor() {
                     />
                   )}
 
+                  {frameLayout === "dual_photo_overlay" && (
+                    <DualPhotoOverlayCanvas
+                      apiBase={API_BASE}
+                      maskId={dualOverlayMaskId}
+                      topPhotoUrl={dualTopPhotoPreviewUrl}
+                      bottomPhotoUrl={dualBottomPhotoPreviewUrl}
+                      topScale={dualTopScale}
+                      topOffsetX={dualTopOffsetX}
+                      topOffsetY={dualTopOffsetY}
+                      bottomScale={dualBottomScale}
+                      bottomOffsetX={dualBottomOffsetX}
+                      bottomOffsetY={dualBottomOffsetY}
+                      edgeShadow={dualEdgeShadow}
+                      edgeBorderPx={dualEdgeBorderPx}
+                      edgeBorderColor={dualEdgeBorderColor}
+                      topBrightness={dualTopBrightness}
+                      bottomBrightness={dualBottomBrightness}
+                      topFilter={dualTopFilter}
+                      bottomFilter={dualBottomFilter}
+                    />
+                  )}
+
                   {isDraggingVideoAlign && (
                     <div className="pointer-events-none absolute top-2 right-2 z-20 rounded-md bg-black/75 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-300 ring-1 ring-amber-400/50 backdrop-blur-sm">
                       ✥ {videoPosXPercent}% • {videoPosYPercent}% • 🔍 {videoZoom.toFixed(2)}x
@@ -8924,7 +9155,7 @@ export default function TikTokLyricsVideoEditor() {
 
                   {watermarkText && (
                     <span
-                      className="pointer-events-none absolute whitespace-nowrap italic text-white drop-shadow"
+                      className="pointer-events-none absolute z-20 whitespace-nowrap italic text-white drop-shadow"
                       style={{
                         fontFamily: '"Georgia", serif',
                         opacity: 0.73,
@@ -8940,7 +9171,7 @@ export default function TikTokLyricsVideoEditor() {
 
                   {/* Live Audio-Synced Sinhala Caption Overlay */}
                   <div
-                    className="pointer-events-none absolute inset-x-0 flex justify-center text-center"
+                    className="pointer-events-none absolute inset-x-0 z-20 flex justify-center text-center"
                     style={{
                       top: `${liveCaptionTopPct}%`,
                       transform: "translateY(-50%)",
