@@ -5,7 +5,8 @@ import os
 import shutil
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+import numpy as np
+from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from backend.config import FONTS_DIR
 from backend.models import (
@@ -213,6 +214,266 @@ def create_rounded_card_mask_png(
     final_mask = mask_img.resize((CANVAS_W, CANVAS_H), resample=Image.Resampling.LANCZOS)
     final_mask.save(output_png_path, format="PNG")
     return output_png_path, card_w, card_h, pad_x, pad_y
+
+
+def _parse_hex_rgb(
+    hex_color: str, fallback: Tuple[int, int, int] = (248, 250, 252)
+) -> Tuple[int, int, int]:
+    """Parse a hex color into an RGB tuple, returning fallback on invalid input."""
+    try:
+        rgb = ImageColor.getrgb((hex_color or "").strip() or "#f8fafc")
+        return int(rgb[0]), int(rgb[1]), int(rgb[2])
+    except Exception:
+        return fallback
+
+
+def _load_dual_outer_mask(mask_id: str, width: int, height: int) -> Image.Image:
+    """Load and resize a torn-paper / cutout template mask (255 = photo zone, 0 = video cutout)."""
+    from backend.photo_editor.templates_store import DEFAULT_TEMPLATE_PATH, resolve_template_path
+
+    tpl_path = resolve_template_path(mask_id) or DEFAULT_TEMPLATE_PATH
+    if tpl_path and tpl_path.exists():
+        raw = Image.open(tpl_path).convert("RGBA").resize(
+            (width, height), resample=Image.Resampling.LANCZOS
+        )
+        alpha = raw.getchannel("A")
+        extrema = alpha.getextrema()
+        if extrema[0] < 245:
+            return alpha
+        return raw.convert("L")
+
+    # Fallback horizontal letterbox bands (opaque top & bottom quarters, clear middle cutout)
+    fallback = Image.new("L", (width, height), 0)
+    draw = ImageDraw.Draw(fallback)
+    draw.rectangle([0, 0, width, height // 4], fill=255)
+    draw.rectangle([0, (height * 3) // 4, width, height], fill=255)
+    return fallback
+
+
+def _split_top_bottom_masks(
+    outer_mask: Image.Image,
+) -> Tuple[
+    Image.Image,
+    Image.Image,
+    Tuple[int, int, int, int],
+    Tuple[int, int, int, int],
+]:
+    """Split an outer cutout mask per column at the transparent gap midpoint."""
+    arr = np.array(outer_mask, dtype=np.uint8)
+    h, w = arr.shape
+    top_arr = np.zeros_like(arr)
+    bot_arr = np.zeros_like(arr)
+
+    for x in range(w):
+        empty_ys = np.where(arr[:, x] < 128)[0]
+        split_y = (int(empty_ys[0]) + int(empty_ys[-1])) // 2 if len(empty_ys) > 0 else h // 2
+        top_arr[:split_y, x] = arr[:split_y, x]
+        bot_arr[split_y:, x] = arr[split_y:, x]
+
+    def _bbox(mask_arr: np.ndarray, default_box: Tuple[int, int, int, int]) -> Tuple[int, int, int, int]:
+        ys, xs = np.where(mask_arr > 8)
+        if len(ys) == 0:
+            return default_box
+        x0, x1 = int(xs.min()), int(xs.max()) + 1
+        y0, y1 = int(ys.min()), int(ys.max()) + 1
+        return x0, y0, max(1, x1 - x0), max(1, y1 - y0)
+
+    top_box = _bbox(top_arr, (0, 0, w, h // 2))
+    bot_box = _bbox(bot_arr, (0, h // 2, w, h - h // 2))
+    return (
+        Image.fromarray(top_arr, mode="L"),
+        Image.fromarray(bot_arr, mode="L"),
+        top_box,
+        bot_box,
+    )
+
+
+def _css_contrast(rgb: np.ndarray, c: float) -> np.ndarray:
+    return np.clip((rgb - 0.5) * c + 0.5, 0.0, 1.0)
+
+
+def _css_brightness(rgb: np.ndarray, b: float) -> np.ndarray:
+    return np.clip(rgb * b, 0.0, 1.0)
+
+
+def _css_saturate(rgb: np.ndarray, s: float) -> np.ndarray:
+    luma = (0.2126 * rgb[:, :, 0] + 0.7152 * rgb[:, :, 1] + 0.0722 * rgb[:, :, 2])[:, :, None]
+    return np.clip(luma + (rgb - luma) * s, 0.0, 1.0)
+
+
+def _css_grayscale(rgb: np.ndarray, amount: float) -> np.ndarray:
+    return _css_saturate(rgb, max(0.0, 1.0 - amount))
+
+
+def _css_sepia(rgb: np.ndarray, amount: float) -> np.ndarray:
+    r, g, b = rgb[:, :, 0], rgb[:, :, 1], rgb[:, :, 2]
+    sep = np.stack(
+        [
+            0.393 * r + 0.769 * g + 0.189 * b,
+            0.349 * r + 0.686 * g + 0.168 * b,
+            0.272 * r + 0.534 * g + 0.131 * b,
+        ],
+        axis=-1,
+    )
+    a = max(0.0, min(1.0, amount))
+    return np.clip(rgb * (1.0 - a) + sep * a, 0.0, 1.0)
+
+
+def _apply_dual_photo_filter(
+    photo_rgba: Image.Image,
+    filter_preset: str = "original",
+    brightness: float = 0.0,
+) -> Image.Image:
+    """Apply W3C-matched photo filter preset and darkness/brightness adjustment to photo RGB only."""
+    preset = (filter_preset or "original").strip() or "original"
+    b_delta = float(brightness)
+    if preset == "original" and abs(b_delta) < 1e-4:
+        return photo_rgba
+
+    arr = np.asarray(photo_rgba.convert("RGBA"))
+    rgb = arr[:, :, :3].astype(np.float32) / 255.0
+    alpha = arr[:, :, 3]
+
+    if preset == "moody_dark":
+        rgb = _css_contrast(rgb, 1.18)
+        rgb = _css_saturate(rgb, 0.78)
+        rgb = _css_brightness(rgb, 0.88)
+    elif preset == "warm_vintage":
+        rgb = _css_sepia(rgb, 0.32)
+        rgb = _css_contrast(rgb, 1.06)
+        rgb = _css_saturate(rgb, 1.18)
+    elif preset == "bw_noir":
+        rgb = _css_grayscale(rgb, 1.0)
+        rgb = _css_contrast(rgb, 1.22)
+    elif preset == "dreamy_fade":
+        rgb = _css_contrast(rgb, 0.92)
+        rgb = _css_saturate(rgb, 1.15)
+        rgb = _css_brightness(rgb, 1.06)
+        rgb = _css_sepia(rgb, 0.10)
+
+    b_mult = max(0.2, min(1.8, 1.0 + b_delta))
+    if abs(b_mult - 1.0) > 1e-4:
+        rgb = _css_brightness(rgb, b_mult)
+
+    out_rgb = np.clip(np.rint(rgb * 255.0), 0, 255).astype(np.uint8)
+    out_rgba = np.dstack([out_rgb, alpha])
+    return Image.fromarray(out_rgba, mode="RGBA")
+
+
+def _render_half_photo_layer(
+    photo_path: Optional[Path],
+    half_mask: Image.Image,
+    box: Tuple[int, int, int, int],
+    scale: float,
+    offset_x: float,
+    offset_y: float,
+    canvas_w: int,
+    canvas_h: int,
+    fallback_rgb: Tuple[int, int, int],
+    brightness: float = 0.0,
+    filter_preset: str = "original",
+) -> Image.Image:
+    """Cover-fit an optional photo into its top or bottom mask region and apply its alpha mask."""
+    layer = Image.new("RGBA", (canvas_w, canvas_h), (*fallback_rgb, 255))
+    if photo_path is not None and photo_path.exists():
+        box_x, box_y, box_w, box_h = box
+        with Image.open(photo_path) as raw_img:
+            photo = ImageOps.exif_transpose(raw_img).convert("RGBA")
+        iw, ih = photo.size
+        if iw > 0 and ih > 0:
+            base_scale = max(box_w / float(iw), box_h / float(ih))
+            final_scale = base_scale * max(0.2, min(4.0, float(scale)))
+            new_w = max(1, int(round(iw * final_scale)))
+            new_h = max(1, int(round(ih * final_scale)))
+            resized = photo.resize((new_w, new_h), resample=Image.Resampling.LANCZOS)
+            resized = _apply_dual_photo_filter(resized, filter_preset, brightness)
+            cx = box_x + box_w / 2.0 + (float(offset_x) / 100.0) * canvas_w
+            cy = box_y + box_h / 2.0 + (float(offset_y) / 100.0) * canvas_h
+            paste_x = int(round(cx - new_w / 2.0))
+            paste_y = int(round(cy - new_h / 2.0))
+            layer.paste(resized, (paste_x, paste_y), resized)
+
+    layer.putalpha(half_mask)
+    return layer
+
+
+def create_dual_photo_overlay_mask_png(
+    output_png_path: Path,
+    mask_id: str = "classic_torn_paper",
+    top_photo_path: Optional[Path] = None,
+    bottom_photo_path: Optional[Path] = None,
+    top_scale: float = 1.0,
+    top_offset_x: float = 0.0,
+    top_offset_y: float = 0.0,
+    bottom_scale: float = 1.0,
+    bottom_offset_x: float = 0.0,
+    bottom_offset_y: float = 0.0,
+    edge_shadow: bool = True,
+    edge_border_px: int = 0,
+    edge_border_color: str = "#f8fafc",
+    top_brightness: float = 0.0,
+    bottom_brightness: float = 0.0,
+    top_filter: str = "original",
+    bottom_filter: str = "original",
+) -> Tuple[Path, int, int, int, int]:
+    """
+    Build a full 1080x1920 RGBA overlay with Top & Bottom photos clipped to a torn-paper /
+    cutout template and a 100% transparent center window for the video to play through.
+    """
+    output_png_path.parent.mkdir(parents=True, exist_ok=True)
+    outer_mask = _load_dual_outer_mask(mask_id, CANVAS_W, CANVAS_H)
+    top_mask, bot_mask, top_box, bot_box = _split_top_bottom_masks(outer_mask)
+
+    canvas = Image.new("RGBA", (CANVAS_W, CANVAS_H), (0, 0, 0, 0))
+
+    if edge_shadow:
+        blurred = outer_mask.filter(ImageFilter.GaussianBlur(radius=18))
+        shadow_alpha = blurred.point(lambda a: int(a * 0.68))
+        shifted_alpha = Image.new("L", (CANVAS_W, CANVAS_H), 0)
+        shifted_alpha.paste(shadow_alpha, (0, 4))
+        shadow_layer = Image.new("RGBA", (CANVAS_W, CANVAS_H), (0, 0, 0, 0))
+        shadow_layer.putalpha(shifted_alpha)
+        canvas = Image.alpha_composite(canvas, shadow_layer)
+
+    border_px = max(0, min(20, int(edge_border_px)))
+    if border_px > 0:
+        dilated = outer_mask.filter(ImageFilter.MaxFilter(size=border_px * 2 + 1))
+        border_rgb = _parse_hex_rgb(edge_border_color)
+        border_layer = Image.new("RGBA", (CANVAS_W, CANVAS_H), (*border_rgb, 255))
+        border_layer.putalpha(dilated)
+        canvas = Image.alpha_composite(canvas, border_layer)
+
+    top_layer = _render_half_photo_layer(
+        photo_path=top_photo_path,
+        half_mask=top_mask,
+        box=top_box,
+        scale=top_scale,
+        offset_x=top_offset_x,
+        offset_y=top_offset_y,
+        canvas_w=CANVAS_W,
+        canvas_h=CANVAS_H,
+        fallback_rgb=(20, 22, 30),
+        brightness=top_brightness,
+        filter_preset=top_filter,
+    )
+    bot_layer = _render_half_photo_layer(
+        photo_path=bottom_photo_path,
+        half_mask=bot_mask,
+        box=bot_box,
+        scale=bottom_scale,
+        offset_x=bottom_offset_x,
+        offset_y=bottom_offset_y,
+        canvas_w=CANVAS_W,
+        canvas_h=CANVAS_H,
+        fallback_rgb=(16, 18, 25),
+        brightness=bottom_brightness,
+        filter_preset=bottom_filter,
+    )
+
+    canvas = Image.alpha_composite(canvas, top_layer)
+    canvas = Image.alpha_composite(canvas, bot_layer)
+    canvas.save(output_png_path, format="PNG")
+    return output_png_path, CANVAS_W, CANVAS_H, 0, 0
 
 
 def create_watermark_overlay_png(
@@ -1072,17 +1333,41 @@ async def render_aesthetic_lyrics_video(
     job_temp_dir: Path,
     target_duration: float,
     edit_config: VideoEditConfig,
+    dual_top_photo_path: Optional[Path] = None,
+    dual_bottom_photo_path: Optional[Path] = None,
 ) -> Path:
     """
     Step D: Complete Aesthetic TikTok Video Editor & Renderer (with Smooth Video Replay to Song Duration).
     """
     mask_png_path = job_temp_dir / "rounded_mask.png"
-    _, card_w, card_h, pad_x, pad_y = await asyncio.to_thread(
-        create_rounded_card_mask_png,
-        output_png_path=mask_png_path,
-        frame_layout=edit_config.frame_layout,
-        corner_radius=edit_config.corner_radius,
-    )
+    if edit_config.frame_layout == FrameLayout.DUAL_PHOTO_OVERLAY:
+        _, card_w, card_h, pad_x, pad_y = await asyncio.to_thread(
+            create_dual_photo_overlay_mask_png,
+            output_png_path=mask_png_path,
+            mask_id=edit_config.dual_overlay_mask_id,
+            top_photo_path=dual_top_photo_path,
+            bottom_photo_path=dual_bottom_photo_path,
+            top_scale=edit_config.dual_top_scale,
+            top_offset_x=edit_config.dual_top_offset_x,
+            top_offset_y=edit_config.dual_top_offset_y,
+            bottom_scale=edit_config.dual_bottom_scale,
+            bottom_offset_x=edit_config.dual_bottom_offset_x,
+            bottom_offset_y=edit_config.dual_bottom_offset_y,
+            edge_shadow=edit_config.dual_edge_shadow,
+            edge_border_px=edit_config.dual_edge_border_px,
+            edge_border_color=edit_config.dual_edge_border_color,
+            top_brightness=edit_config.dual_top_brightness,
+            bottom_brightness=edit_config.dual_bottom_brightness,
+            top_filter=edit_config.dual_top_filter,
+            bottom_filter=edit_config.dual_bottom_filter,
+        )
+    else:
+        _, card_w, card_h, pad_x, pad_y = await asyncio.to_thread(
+            create_rounded_card_mask_png,
+            output_png_path=mask_png_path,
+            frame_layout=edit_config.frame_layout,
+            corner_radius=edit_config.corner_radius,
+        )
 
     wm_overlay_path = job_temp_dir / "watermark_overlay.png"
     wm_overlay_info = await asyncio.to_thread(
@@ -1193,20 +1478,39 @@ async def render_aesthetic_lyrics_video(
     )
     current_canvas_label = "[padded_raw]"
 
-    if wm_idx is not None and wm_overlay_info is not None:
-        _, wm_x, wm_y = wm_overlay_info
-        graph_parts.append(
-            f"{current_canvas_label}[{wm_idx}:v]overlay={wm_x}:{wm_y}:format=rgb[canvas_wm]"
-        )
-        current_canvas_label = "[canvas_wm]"
-
     fade_prefix = f"{fade_chain}," if fade_chain != "null" else ""
-    graph_parts.append(
-        f"{current_canvas_label}[1:v]overlay=0:0:format=rgb,{fade_prefix}"
-        f"format=rgb24,ass={local_ass_name}:fontsdir=fonts,"
-        "scale=in_color_matrix=bt709:in_range=full:out_color_matrix=bt709:out_range=tv:"
-        "flags=accurate_rnd+full_chroma_int+lanczos,format=yuv420p[vout]"
-    )
+    if edit_config.frame_layout == FrameLayout.DUAL_PHOTO_OVERLAY:
+        # Overlay torn-paper dual-photo frame BEFORE watermark so watermark & ASS stay visible on top
+        graph_parts.append(
+            f"{current_canvas_label}[1:v]overlay=0:0:format=rgb[canvas_masked]"
+        )
+        current_canvas_label = "[canvas_masked]"
+        if wm_idx is not None and wm_overlay_info is not None:
+            _, wm_x, wm_y = wm_overlay_info
+            graph_parts.append(
+                f"{current_canvas_label}[{wm_idx}:v]overlay={wm_x}:{wm_y}:format=rgb[canvas_wm]"
+            )
+            current_canvas_label = "[canvas_wm]"
+        graph_parts.append(
+            f"{current_canvas_label}{fade_prefix}"
+            f"format=rgb24,ass={local_ass_name}:fontsdir=fonts,"
+            "scale=in_color_matrix=bt709:in_range=full:out_color_matrix=bt709:out_range=tv:"
+            "flags=accurate_rnd+full_chroma_int+lanczos,format=yuv420p[vout]"
+        )
+    else:
+        if wm_idx is not None and wm_overlay_info is not None:
+            _, wm_x, wm_y = wm_overlay_info
+            graph_parts.append(
+                f"{current_canvas_label}[{wm_idx}:v]overlay={wm_x}:{wm_y}:format=rgb[canvas_wm]"
+            )
+            current_canvas_label = "[canvas_wm]"
+
+        graph_parts.append(
+            f"{current_canvas_label}[1:v]overlay=0:0:format=rgb,{fade_prefix}"
+            f"format=rgb24,ass={local_ass_name}:fontsdir=fonts,"
+            "scale=in_color_matrix=bt709:in_range=full:out_color_matrix=bt709:out_range=tv:"
+            "flags=accurate_rnd+full_chroma_int+lanczos,format=yuv420p[vout]"
+        )
     graph_parts.append(f"[2:a]{audio_filter_chain}[aout]")
     filter_complex = ";".join(graph_parts)
 
