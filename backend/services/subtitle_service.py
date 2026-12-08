@@ -3,7 +3,14 @@ import re
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from backend.models import FrameLayout, LyricLine, LyricTransition, StylePreset, VideoEditConfig
+from backend.models import (
+    FrameLayout,
+    LyricLine,
+    LyricTransition,
+    StylePreset,
+    VideoEditConfig,
+    get_frame_layout_geometry,
+)
 from backend.services.font_service import (
     get_ass_font_size_multiplier,
     get_font_conversion_context,
@@ -310,15 +317,9 @@ def generate_ass_subtitles(
     shadow_depth = round(cfg.shadow_depth, 2)
     offset_sec = cfg.lyrics_offset_sec
 
-    if frame_layout == FrameLayout.ROUNDED_SQUARE_CARD:
-        card_w, card_h = 920, 920
-    elif frame_layout == FrameLayout.ROUNDED_PORTRAIT_CARD:
-        card_w, card_h = 920, 1150
-    else:
-        card_w, card_h = play_res_x, play_res_y
-
-    card_left = (play_res_x - card_w) // 2
-    card_top = (play_res_y - card_h) // 2
+    card_w, card_h, card_left, card_top = get_frame_layout_geometry(
+        frame_layout, play_res_x, play_res_y
+    )
 
     if frame_layout == FrameLayout.FULLSCREEN_VERTICAL:
         lyric_area_top, lyric_area_h = 160, 1600
