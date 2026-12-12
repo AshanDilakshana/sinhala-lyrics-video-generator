@@ -12,8 +12,8 @@ using System.Windows.Forms;
 [assembly: AssemblyDescription("TikTok Sinhala Lyrics Video Creator & Photo Editor Pro")]
 [assembly: AssemblyCompany("The_Black Hart Studio")]
 [assembly: AssemblyProduct("TikTok Studio Pro")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.1.1.0")]
+[assembly: AssemblyFileVersion("1.1.1.0")]
 
 namespace TikTokStudioPro
 {
@@ -79,7 +79,7 @@ namespace TikTokStudioPro
                 }
             }
             catch { }
-            return "1.1.0";
+            return "1.1.1";
         }
 
         internal static bool IsBackendHealthy()
