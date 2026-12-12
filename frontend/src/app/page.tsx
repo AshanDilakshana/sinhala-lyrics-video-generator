@@ -1645,8 +1645,11 @@ export default function TikTokLyricsVideoEditor() {
     if (typeof window === "undefined") return;
     try {
       const savedTl = Number(window.localStorage.getItem("tk_timeline_height_v1"));
+      const maxInitialTl = Math.max(150, Math.round(window.innerHeight * 0.42));
       if (Number.isFinite(savedTl) && savedTl >= 140 && savedTl <= 460) {
-        setTimelineHeightPx(savedTl);
+        setTimelineHeightPx(Math.min(savedTl, maxInitialTl));
+      } else if (window.innerHeight <= 760) {
+        setTimelineHeightPx(196);
       }
       const savedScale = Number(window.localStorage.getItem("tk_docked_preview_scale_v1"));
       if (Number.isFinite(savedScale) && savedScale >= 0.6 && savedScale <= 1.8) {
@@ -1699,6 +1702,16 @@ export default function TikTokLyricsVideoEditor() {
       window.removeEventListener("pointercancel", onUp);
     };
   }, [isDraggingTimelineSplit]);
+
+  // Keep timeline height proportional when the Windows app window is resized smaller
+  useEffect(() => {
+    const onResize = () => {
+      const maxH = Math.max(150, Math.round(window.innerHeight * 0.46));
+      setTimelineHeightPx((prev) => (prev > maxH ? maxH : prev));
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
 
   useEffect(() => {
     try {
@@ -5484,7 +5497,7 @@ export default function TikTokLyricsVideoEditor() {
 
 
       {/* MIDDLE WORKSPACE: LEFT SIDEBAR (TOOLS & ACTIONS) + CENTER VIDEO PREVIEW STAGE */}
-      <div className="flex flex-1 flex-col lg:flex-row lg:overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col lg:flex-row lg:overflow-hidden">
         {/* 1. FAR-LEFT ICON NAVIGATION RAIL */}
         <nav
           aria-label="Editor tools"
@@ -5523,7 +5536,7 @@ export default function TikTokLyricsVideoEditor() {
         </nav>
 
         {/* 2. LEFT ACTION INSPECTOR SIDEBAR PANEL */}
-        <aside className="w-full shrink-0 border-b border-zinc-800/80 bg-zinc-900/40 p-4 lg:w-[400px] xl:w-[432px] lg:overflow-y-auto lg:border-b-0 lg:border-r">
+        <aside className="w-full shrink-0 border-b border-zinc-800/80 bg-zinc-900/40 p-4 lg:min-h-0 lg:w-[340px] xl:w-[396px] 2xl:w-[432px] lg:overflow-y-auto lg:border-b-0 lg:border-r">
           {uiError && (
             <div className="mb-4">
               <InlineAlert message={uiError} onDismiss={() => setUiError(null)} />
@@ -8744,7 +8757,7 @@ export default function TikTokLyricsVideoEditor() {
         {/* 3. CENTER VIDEO PREVIEW STAGE (WITH FULLSCREEN & TRANSPORT BAR) */}
         <main
           ref={previewStageRef}
-          className={`nle-stage-grid flex flex-1 flex-col items-center justify-between bg-zinc-950 p-3 sm:p-4 ${isFullscreenModal ? "fixed inset-0 z-50 bg-black p-6" : " relative overflow-hidden"
+          className={`nle-stage-grid flex min-h-0 min-w-0 flex-1 flex-col items-center justify-between bg-zinc-950 p-3 sm:p-4 ${isFullscreenModal ? "fixed inset-0 z-50 bg-black p-6" : " relative overflow-hidden"
             }`}
         >
           {/* Preview Top Bar: Mode Switcher + Monitor Specs + Windowing & View Controls */}
@@ -9471,7 +9484,7 @@ export default function TikTokLyricsVideoEditor() {
             return (
               <>
                 <div
-                  className={`relative my-1.5 flex min-h-0 flex-1 w-full items-center justify-center ${
+                  className={`relative my-1.5 flex min-h-[380px] sm:min-h-[460px] lg:min-h-0 flex-1 w-full items-center justify-center ${
                     !isDetached && dockedPreviewScale > 1.0 ? "overflow-auto" : "overflow-hidden"
                   }`}
                 >
@@ -9777,7 +9790,7 @@ export default function TikTokLyricsVideoEditor() {
           setIsDraggingTimelineSplit(true);
         }}
         onDoubleClick={() => setTimelineHeightPx(244)}
-        className={`group relative flex h-2 shrink-0 cursor-row-resize items-center justify-center border-t transition-colors select-none ${
+        className={`group relative hidden h-2 shrink-0 cursor-row-resize items-center justify-center border-t transition-colors select-none lg:flex ${
           isDraggingTimelineSplit
             ? "border-amber-400 bg-amber-400/25"
             : "border-zinc-800 bg-zinc-950 hover:border-amber-400/60 hover:bg-zinc-900"
@@ -9794,8 +9807,8 @@ export default function TikTokLyricsVideoEditor() {
 
       {/* BOTTOM DOCK: ALWAYS-VISIBLE MULTI-TRACK TIMELINE EDITOR */}
       <section
-        className="flex min-h-[240px] shrink-0 flex-col bg-zinc-950 lg:min-h-0"
-        style={{ height: `${timelineHeightPx}px` }}
+        className="flex min-h-[260px] shrink-0 flex-col bg-zinc-950 lg:min-h-0 lg:h-[var(--tk-timeline-h)]"
+        style={{ "--tk-timeline-h": `${timelineHeightPx}px` } as React.CSSProperties}
       >
         {/* Timeline Top Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 bg-zinc-900/50 px-3 py-1.5 text-xs sm:px-4">
