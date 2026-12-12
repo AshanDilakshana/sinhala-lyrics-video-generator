@@ -4,6 +4,7 @@ using System.Drawing;
 using System.IO;
 using System.Net;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -22,9 +23,13 @@ namespace TikTokStudioPro
         private const string HealthUrl = "http://127.0.0.1:8000/api/health";
         private static Mutex _singleInstanceMutex;
 
+        [DllImport("user32.dll")]
+        private static extern bool SetProcessDPIAware();
+
         [STAThread]
         static void Main(string[] args)
         {
+            try { SetProcessDPIAware(); } catch { }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
@@ -74,7 +79,7 @@ namespace TikTokStudioPro
                 }
             }
             catch { }
-            return "1.0.0";
+            return "1.1.0";
         }
 
         internal static bool IsBackendHealthy()
@@ -106,6 +111,13 @@ namespace TikTokStudioPro
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Google\Chrome\Application\chrome.exe")
             };
 
+            Rectangle wa = Screen.PrimaryScreen != null
+                ? Screen.PrimaryScreen.WorkingArea
+                : new Rectangle(0, 0, 1280, 720);
+            int winW = Math.Min(1440, Math.Max(960, wa.Width - 24));
+            int winH = Math.Min(900, Math.Max(640, wa.Height - 24));
+            string sizeArg = "--window-size=" + winW + "," + winH;
+
             foreach (string browser in candidates)
             {
                 if (File.Exists(browser))
@@ -115,7 +127,7 @@ namespace TikTokStudioPro
                         Process.Start(new ProcessStartInfo
                         {
                             FileName = browser,
-                            Arguments = "--app=" + url + " --window-size=1440,900",
+                            Arguments = "--app=" + url + " " + sizeArg,
                             UseShellExecute = false
                         });
                         return;
@@ -138,6 +150,7 @@ namespace TikTokStudioPro
 
         public SplashForm(string version, Icon icon)
         {
+            AutoScaleMode = AutoScaleMode.Font;
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterScreen;
             Size = new Size(400, 155);

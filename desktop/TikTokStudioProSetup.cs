@@ -4,6 +4,7 @@ using System.Drawing;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -19,9 +20,13 @@ namespace TikTokStudioProSetup
 {
     static class Program
     {
+        [DllImport("user32.dll")]
+        private static extern bool SetProcessDPIAware();
+
         [STAThread]
         static void Main(string[] args)
         {
+            try { SetProcessDPIAware(); } catch { }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             if (args != null && args.Length > 0)
@@ -73,7 +78,7 @@ namespace TikTokStudioProSetup
                 }
             }
             catch { }
-            return "1.0.0";
+            return "1.1.0";
         }
 
         public static void ExtractPayload(string targetDir, Action<int, string> onProgress)
@@ -213,6 +218,7 @@ namespace TikTokStudioProSetup
         {
             _appVersion = ReadEmbeddedVersion();
 
+            AutoScaleMode = AutoScaleMode.Font;
             Text = "TikTok Studio Pro Setup v" + _appVersion;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
