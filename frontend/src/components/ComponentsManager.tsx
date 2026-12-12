@@ -293,7 +293,7 @@ export default function ComponentsManager() {
             onClick={() => setModalOpen(false)}
           >
           <div
-            className="w-full max-w-xl rounded-2xl border border-zinc-800 bg-zinc-950 p-5 text-zinc-100 shadow-2xl"
+            className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-zinc-800 bg-zinc-950 p-4 sm:p-5 text-zinc-100 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header */}

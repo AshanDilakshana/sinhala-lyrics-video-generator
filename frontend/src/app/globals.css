@@ -21,9 +21,11 @@
 @layer base {
   html {
     -webkit-text-size-adjust: 100%;
+    overflow-x: clip;
   }
 
   body {
+    overflow-x: clip;
     background-color: var(--surface-0);
     color: #f4f4f5;
     font-family: "Segoe UI Variable Text", "Segoe UI", Inter, -apple-system, BlinkMacSystemFont,

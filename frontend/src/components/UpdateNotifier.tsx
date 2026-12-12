@@ -171,7 +171,7 @@ export default function UpdateNotifier() {
           >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-950 p-5 text-zinc-100 shadow-2xl"
+            className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-2xl border border-zinc-800 bg-zinc-950 p-4 sm:p-5 text-zinc-100 shadow-2xl"
           >
             <div className="flex items-start justify-between gap-3 border-b border-zinc-800 pb-3">
               <div>

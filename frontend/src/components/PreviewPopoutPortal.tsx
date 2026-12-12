@@ -430,14 +430,35 @@ export function FloatingPreviewWindow({
     };
   };
 
+  const [viewport, setViewport] = useState<{ w: number; h: number }>(() =>
+    typeof window !== "undefined"
+      ? { w: window.innerWidth, h: window.innerHeight }
+      : { w: 1280, h: 800 }
+  );
+
+  useEffect(() => {
+    const onResize = () => {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      setViewport({ w: vw, h: vh });
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  const safeW = Math.max(240, Math.min(rect.width, Math.max(240, viewport.w - 16)));
+  const safeH = Math.max(320, Math.min(rect.height, Math.max(320, viewport.h - 16)));
+  const safeX = Math.max(8, Math.min(rect.x, Math.max(8, viewport.w - safeW - 8)));
+  const safeY = Math.max(8, Math.min(rect.y, Math.max(8, viewport.h - safeH - 8)));
+
   return (
     <div
       className="fixed z-[95] flex flex-col overflow-hidden rounded-2xl border border-amber-400/50 bg-zinc-950/98 shadow-[0_24px_70px_rgba(0,0,0,0.85)] backdrop-blur-md"
       style={{
-        left: `${rect.x}px`,
-        top: `${rect.y}px`,
-        width: `${rect.width}px`,
-        height: `${rect.height}px`,
+        left: `${safeX}px`,
+        top: `${safeY}px`,
+        width: `${safeW}px`,
+        height: `${safeH}px`,
       }}
     >
       {/* Draggable Floating Header */}
