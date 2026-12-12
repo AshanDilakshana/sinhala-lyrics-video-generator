@@ -1412,7 +1412,7 @@ export default function PhotoEditorPage() {
       <header className="z-30 flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-zinc-800/80 bg-zinc-950 px-3 py-2 sm:px-4">
         <div className="flex min-w-0 items-center gap-3">
           <BrandBar online={true} />
-          <div className="hidden items-center gap-1.5 sm:flex">
+          <div className="flex shrink-0 items-center gap-1.5">
             <ComponentsManager />
             <UpdateNotifier />
           </div>
@@ -1509,14 +1509,14 @@ export default function PhotoEditorPage() {
       </header>
 
       {/* MODE 2: SINGLE PHOTO + SINHALA TEXT STUDIO (Uses all Video Editor Fonts & Styles) */}
-      <div className={editorMode === "sinhala_text" ? "flex flex-1 flex-col lg:flex-row lg:overflow-hidden" : "hidden"}>
+      <div className={editorMode === "sinhala_text" ? "flex min-h-0 flex-1 flex-col lg:flex-row lg:overflow-hidden" : "hidden"}>
         <SinhalaTextStudio showToast={showToast} />
       </div>
 
       {/* MODE 1: MAIN 3-COLUMN TORN-PAPER OVERLAY WORKSPACE */}
-      <div className={editorMode === "overlay" ? "flex flex-1 flex-col lg:flex-row lg:overflow-hidden" : "hidden"}>
+      <div className={editorMode === "overlay" ? "flex min-h-0 flex-1 flex-col lg:flex-row lg:overflow-hidden" : "hidden"}>
         {/* LEFT INSPECTOR SIDEBAR */}
-        <aside className="flex w-full shrink-0 flex-col border-b border-zinc-800/80 bg-zinc-900/40 lg:w-[360px] lg:border-b-0 lg:border-r">
+        <aside className="flex w-full shrink-0 flex-col border-b border-zinc-800/80 bg-zinc-900/40 lg:min-h-0 lg:w-[310px] xl:w-[356px] lg:border-b-0 lg:border-r">
           {/* Sidebar Tabs */}
           <div className="grid grid-cols-4 gap-1 border-b border-zinc-800/80 bg-zinc-950/80 p-1.5">
             <button
@@ -2669,7 +2669,7 @@ export default function PhotoEditorPage() {
         </aside>
 
         {/* CENTER INTERACTIVE 9:16 CANVAS STAGE */}
-        <main className="nle-stage-grid relative flex flex-1 flex-col items-center justify-between p-4">
+        <main className="nle-stage-grid relative flex min-h-0 min-w-0 flex-1 flex-col items-center justify-between overflow-hidden p-3 sm:p-4">
           {/* Top Canvas Instruction Strip */}
           <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-zinc-800/80 bg-zinc-900/80 px-3 py-1.5 text-[11px] text-zinc-300 shadow backdrop-blur-md">
             <span className="font-semibold text-amber-300">
@@ -2709,8 +2709,8 @@ export default function PhotoEditorPage() {
           </div>
 
           {/* Interactive 9:16 Live Canvas */}
-          <div className="relative my-3 flex flex-1 items-center justify-center">
-            <div className="relative aspect-[9/16] h-[64vh] max-h-[680px] overflow-hidden rounded-2xl border border-zinc-700/80 bg-zinc-900 shadow-[0_20px_60px_rgba(0,0,0,0.85)]">
+          <div className="relative my-3 flex min-h-[360px] sm:min-h-[440px] lg:min-h-0 flex-1 w-full items-center justify-center">
+            <div className="relative aspect-[9/16] h-[64vh] max-h-full max-w-full overflow-hidden rounded-2xl border border-zinc-700/80 bg-zinc-900 shadow-[0_20px_60px_rgba(0,0,0,0.85)]">
               <canvas
                 ref={canvasRef}
                 onPointerDown={handleCanvasPointerDown}
@@ -2773,7 +2773,7 @@ export default function PhotoEditorPage() {
         </main>
 
         {/* RIGHT LAYERS & EXPORT PANEL */}
-        <aside className="flex w-full shrink-0 flex-col justify-between border-t border-zinc-800/80 bg-zinc-900/40 p-4 lg:w-[272px] lg:border-l lg:border-t-0">
+        <aside className="flex w-full shrink-0 flex-col justify-between gap-4 border-t border-zinc-800/80 bg-zinc-900/40 p-4 lg:min-h-0 lg:w-[236px] xl:w-[272px] lg:overflow-y-auto lg:border-l lg:border-t-0">
           <div className="space-y-4">
             <div>
               <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">

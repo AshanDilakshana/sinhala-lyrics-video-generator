@@ -709,9 +709,9 @@ export default function SinhalaTextStudio({ showToast }: SinhalaTextStudioProps)
   };
 
   return (
-    <div className="flex flex-1 flex-col lg:flex-row lg:overflow-hidden">
+    <div className="flex min-h-0 flex-1 flex-col lg:flex-row lg:overflow-hidden">
       {/* LEFT INSPECTOR SIDEBAR */}
-      <aside className="flex w-full shrink-0 flex-col border-b border-zinc-800/80 bg-zinc-900/40 lg:w-[375px] lg:border-b-0 lg:border-r">
+      <aside className="flex w-full shrink-0 flex-col border-b border-zinc-800/80 bg-zinc-900/40 lg:min-h-0 lg:w-[320px] xl:w-[375px] lg:border-b-0 lg:border-r">
         <div className="grid grid-cols-3 gap-1 border-b border-zinc-800/80 bg-zinc-950/80 p-1.5">
           <button
             type="button"
@@ -1448,7 +1448,7 @@ export default function SinhalaTextStudio({ showToast }: SinhalaTextStudioProps)
       </aside>
 
       {/* CENTER INTERACTIVE LIVE PHOTO + SINHALA CALLIGRAPHY STAGE */}
-      <main className="nle-stage-grid relative flex flex-1 flex-col items-center justify-between p-4">
+      <main className="nle-stage-grid relative flex min-h-0 min-w-0 flex-1 flex-col items-center justify-between overflow-hidden p-3 sm:p-4">
         <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-zinc-800/80 bg-zinc-900/80 px-3 py-1.5 text-[11px] text-zinc-300 shadow backdrop-blur-md">
           <span className="font-semibold text-amber-300">
             Sinhala Text Studio · HarfBuzz Calligraphy Export
@@ -1463,7 +1463,7 @@ export default function SinhalaTextStudio({ showToast }: SinhalaTextStudioProps)
           </span>
         </div>
 
-        <div className="relative my-3 flex flex-1 w-full items-center justify-center">
+        <div className="relative my-3 flex min-h-[360px] sm:min-h-[440px] lg:min-h-0 flex-1 w-full items-center justify-center">
           <div
             ref={stageRef}
             onPointerDown={(e) => startDrag("photo", e)}
@@ -1647,7 +1647,7 @@ export default function SinhalaTextStudio({ showToast }: SinhalaTextStudioProps)
       </main>
 
       {/* RIGHT LAYERS & EXPORT PANEL */}
-      <aside className="flex w-full shrink-0 flex-col justify-between border-t border-zinc-800/80 bg-zinc-900/40 p-4 lg:w-[272px] lg:border-l lg:border-t-0">
+      <aside className="flex w-full shrink-0 flex-col justify-between gap-4 border-t border-zinc-800/80 bg-zinc-900/40 p-4 lg:min-h-0 lg:w-[236px] xl:w-[272px] lg:overflow-y-auto lg:border-l lg:border-t-0">
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-zinc-400">
