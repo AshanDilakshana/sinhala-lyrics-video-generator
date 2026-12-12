@@ -2316,6 +2316,8 @@ if (_FRONTEND_OUT_DIR / "index.html").exists():
 if __name__ == "__main__":
     import uvicorn
 
+import utils.transport
+import utils.session
     uvicorn.run(
         "backend.main:app",
         host=os.getenv("BACKEND_HOST", "0.0.0.0"),
