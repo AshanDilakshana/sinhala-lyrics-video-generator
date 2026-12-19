@@ -36,66 +36,28 @@ export async function openExternalPreviewWindow(
     return { win: null, placedOnSecondary: false, screenLabel: "Primary Display" };
   }
 
-  let left = Math.max(40, Math.round((window.screen.availWidth - 540) / 2));
-  let top = Math.max(24, Math.round((window.screen.availHeight - 900) / 2));
   let width = Math.min(560, Math.max(400, Math.round(window.screen.availWidth * 0.34)));
-  let height = Math.min(960, Math.max(680, Math.round(window.screen.availHeight * 0.9)));
+  let height = Math.min(960, Math.max(660, Math.round(window.screen.availHeight * 0.88)));
+  let left = Math.max(40, Math.round((window.screen.availWidth - width) / 2));
+  let top = Math.max(24, Math.round((window.screen.availHeight - height) / 2));
   let placedOnSecondary = false;
   let screenLabel = "External Window";
 
-  if (opts.preferSecondaryDisplay) {
-    // 1. Try modern Chrome/Edge Multi-Screen Window Placement API (`window.getScreenDetails()`)
-    const winAny = window as unknown as {
-      getScreenDetails?: () => Promise<{ screens: ScreenDetailLike[]; currentScreen?: ScreenDetailLike }>;
-    };
-    let detectedSecondary: ScreenDetailLike | null = null;
-    if (typeof winAny.getScreenDetails === "function") {
-      try {
-        const details = await winAny.getScreenDetails();
-        if (details && Array.isArray(details.screens) && details.screens.length > 1) {
-          detectedSecondary =
-            details.screens.find((s) => s !== details.currentScreen && !s.isPrimary) ||
-            details.screens.find((s) => s !== details.currentScreen) ||
-            null;
-        }
-      } catch {
-        // Permission denied or unsupported — fall back gracefully below
-      }
-    }
-
-    if (detectedSecondary) {
-      height = Math.max(680, Math.round(detectedSecondary.availHeight * 0.94));
-      width = Math.min(
-        Math.round(detectedSecondary.availWidth * 0.9),
-        Math.max(460, Math.round((height - 64) * (9 / 16)) + 64)
-      );
-      left = Math.round(
-        detectedSecondary.availLeft + (detectedSecondary.availWidth - width) / 2
-      );
-      top = Math.round(
-        detectedSecondary.availTop + (detectedSecondary.availHeight - height) / 2
-      );
-      placedOnSecondary = true;
-      screenLabel = detectedSecondary.label || "Secondary Display";
-    } else {
-      // 2. Heuristic fallback: if OS reports extended desktop (`screen.isExtended`),
-      // open directly to the right of the primary monitor so it lands on Monitor #2!
-      const screenAny = window.screen as unknown as {
-        availLeft?: number;
-        availTop?: number;
-        isExtended?: boolean;
-      };
-      const baseLeft = typeof screenAny.availLeft === "number" ? screenAny.availLeft : 0;
-      const baseTop = typeof screenAny.availTop === "number" ? screenAny.availTop : 0;
-      if (screenAny.isExtended) {
-        height = Math.max(700, Math.round(window.screen.availHeight * 0.92));
-        width = Math.max(460, Math.round((height - 64) * (9 / 16)) + 64);
-        left = baseLeft + window.screen.availWidth + 80;
-        top = baseTop + 30;
-        placedOnSecondary = true;
-        screenLabel = "Secondary Display";
-      }
-    }
+  // Check extended desktop synchronously BEFORE window.open so user gesture is preserved!
+  const screenAny = window.screen as unknown as {
+    availLeft?: number;
+    availTop?: number;
+    isExtended?: boolean;
+  };
+  if (opts.preferSecondaryDisplay && screenAny.isExtended) {
+    const baseLeft = typeof screenAny.availLeft === "number" ? screenAny.availLeft : 0;
+    const baseTop = typeof screenAny.availTop === "number" ? screenAny.availTop : 0;
+    height = Math.max(680, Math.round(window.screen.availHeight * 0.92));
+    width = Math.max(460, Math.round((height - 64) * (9 / 16)) + 64);
+    left = baseLeft + window.screen.availWidth + 80;
+    top = baseTop + 30;
+    placedOnSecondary = true;
+    screenLabel = "Secondary Display";
   }
 
   const features = [
@@ -111,15 +73,65 @@ export async function openExternalPreviewWindow(
     "status=no",
   ].join(",");
 
+  // MUST call window.open synchronously on the click handler (before any await) so browsers never block it
   const popup = window.open("", "TikTokStudioPro_LivePreview", features);
   if (!popup) {
     return { win: null, placedOnSecondary: false, screenLabel };
   }
 
-  // Some browsers clamp `left` on window.open; gently move to target coordinates if allowed
+  // Initialize Standards Mode document with studio origin <base> so all relative CSS/fonts/API URLs work
   try {
-    popup.moveTo(left, top);
-    popup.resizeTo(width, height);
+    const baseHref = `${window.location.origin}/`;
+    popup.document.open();
+    popup.document.write(
+      `<!DOCTYPE html><html lang="en" class="dark"><head><meta charset="utf-8"><base href="${baseHref}"><title>TikTok Studio Pro — Live Preview Monitor</title></head><body class="bg-zinc-950 text-zinc-100 antialiased" style="margin:0;padding:0;height:100%;overflow:hidden;background:#050507;"></body></html>`
+    );
+    popup.document.close();
+  } catch {
+    // Ignore if popup already initialized
+  }
+
+  // Optionally refine position onto Secondary Display via Multi-Screen API after popup is safely open
+  if (opts.preferSecondaryDisplay) {
+    const winAny = window as unknown as {
+      getScreenDetails?: () => Promise<{ screens: ScreenDetailLike[]; currentScreen?: ScreenDetailLike }>;
+    };
+    if (typeof winAny.getScreenDetails === "function") {
+      try {
+        const details = await winAny.getScreenDetails();
+        if (details && Array.isArray(details.screens) && details.screens.length > 1) {
+          const detectedSecondary =
+            details.screens.find((s) => s !== details.currentScreen && !s.isPrimary) ||
+            details.screens.find((s) => s !== details.currentScreen) ||
+            null;
+          if (detectedSecondary && !popup.closed) {
+            height = Math.max(680, Math.round(detectedSecondary.availHeight * 0.94));
+            width = Math.min(
+              Math.round(detectedSecondary.availWidth * 0.9),
+              Math.max(460, Math.round((height - 64) * (9 / 16)) + 64)
+            );
+            left = Math.round(
+              detectedSecondary.availLeft + (detectedSecondary.availWidth - width) / 2
+            );
+            top = Math.round(
+              detectedSecondary.availTop + (detectedSecondary.availHeight - height) / 2
+            );
+            placedOnSecondary = true;
+            screenLabel = detectedSecondary.label || "Secondary Display";
+          }
+        }
+      } catch {
+        // Permission denied or unsupported — keep current popup position
+      }
+    }
+  }
+
+  try {
+    if (!popup.closed) {
+      popup.moveTo(left, top);
+      popup.resizeTo(width, height);
+      popup.focus();
+    }
   } catch {
     // Ignore cross-screen move restrictions
   }
@@ -161,6 +173,14 @@ export function ExternalPreviewPortal({
   const [mountNode, setMountNode] = useState<HTMLElement | null>(null);
   const [isPopupFullscreen, setIsPopupFullscreen] = useState(false);
 
+  // Keep latest callbacks in refs so the popup portal effect only runs once per popoutWindow
+  const onDockBackRef = useRef(onDockBack);
+  const onTogglePlayRef = useRef(onTogglePlay);
+  const onWindowResizedRef = useRef(onWindowResized);
+  onDockBackRef.current = onDockBack;
+  onTogglePlayRef.current = onTogglePlay;
+  onWindowResizedRef.current = onWindowResized;
+
   useEffect(() => {
     if (!popoutWindow || popoutWindow.closed) {
       setMountNode(null);
@@ -180,25 +200,36 @@ export function ExternalPreviewPortal({
     doc.body.style.color = "#f4f4f5";
     doc.body.className = document.body.className || "bg-zinc-950 text-zinc-100 antialiased";
 
+    let syncTimer: number | null = null;
     const syncStyles = () => {
       if (popoutWindow.closed) return;
-      // Remove previously cloned style nodes so updates stay clean
       const oldClones = doc.head.querySelectorAll("[data-tk-cloned-style='1']");
       oldClones.forEach((n) => n.remove());
 
-      // Clone every <link rel="stylesheet"> and <style> (includes Tailwind + all Sinhala @font-face!)
       document.head.querySelectorAll('link[rel="stylesheet"], style').forEach((node) => {
-        const clone = node.cloneNode(true) as HTMLElement;
-        clone.setAttribute("data-tk-cloned-style", "1");
-        doc.head.appendChild(clone);
+        if (node.tagName === "LINK") {
+          const srcLink = node as HTMLLinkElement;
+          if (!srcLink.href) return;
+          const linkEl = doc.createElement("link");
+          linkEl.rel = "stylesheet";
+          linkEl.href = srcLink.href; // Absolute URL so about:blank loads CSS reliably
+          linkEl.setAttribute("data-tk-cloned-style", "1");
+          doc.head.appendChild(linkEl);
+        } else {
+          const styleEl = doc.createElement("style");
+          styleEl.textContent = node.textContent;
+          styleEl.setAttribute("data-tk-cloned-style", "1");
+          doc.head.appendChild(styleEl);
+        }
       });
     };
 
     syncStyles();
 
-    // Watch main document.head so newly loaded Sinhala fonts appear instantly on 2nd display
+    // Watch main document.head so newly loaded Sinhala fonts appear on 2nd display (debounced)
     const headObserver = new MutationObserver(() => {
-      syncStyles();
+      if (syncTimer) window.clearTimeout(syncTimer);
+      syncTimer = window.setTimeout(syncStyles, 80);
     });
     headObserver.observe(document.head, { childList: true, subtree: true, characterData: true });
 
@@ -216,19 +247,19 @@ export function ExternalPreviewPortal({
     setMountNode(container);
 
     const handleResize = () => {
-      onWindowResized();
+      onWindowResizedRef.current();
     };
     const handleFsChange = () => {
       setIsPopupFullscreen(Boolean(doc.fullscreenElement));
-      setTimeout(onWindowResized, 60);
+      window.setTimeout(() => onWindowResizedRef.current(), 60);
     };
     const handleBeforeUnload = () => {
-      onDockBack();
+      onDockBackRef.current();
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.code === "Space") {
         e.preventDefault();
-        onTogglePlay();
+        onTogglePlayRef.current();
       } else if (e.key === "f" || e.key === "F") {
         e.preventDefault();
         if (doc.fullscreenElement) {
@@ -244,18 +275,17 @@ export function ExternalPreviewPortal({
     doc.addEventListener("fullscreenchange", handleFsChange);
     popoutWindow.addEventListener("keydown", handleKeyDown);
 
-    // Fallback poll in case user closes external window without firing beforeunload cleanly
     const closeCheckTimer = window.setInterval(() => {
       if (popoutWindow.closed) {
         window.clearInterval(closeCheckTimer);
-        onDockBack();
+        onDockBackRef.current();
       }
     }, 600);
 
-    // Trigger initial layout measurement after styles apply
-    const initTimer = window.setTimeout(onWindowResized, 120);
+    const initTimer = window.setTimeout(() => onWindowResizedRef.current(), 160);
 
     return () => {
+      if (syncTimer) window.clearTimeout(syncTimer);
       window.clearTimeout(initTimer);
       window.clearInterval(closeCheckTimer);
       headObserver.disconnect();
@@ -268,7 +298,7 @@ export function ExternalPreviewPortal({
         // Window already closed
       }
     };
-  }, [popoutWindow, title, onDockBack, onTogglePlay, onWindowResized]);
+  }, [popoutWindow, title]);
 
   if (!mountNode || !popoutWindow || popoutWindow.closed) return null;
 
