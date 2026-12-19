@@ -12,8 +12,8 @@ using System.Windows.Forms;
 [assembly: AssemblyDescription("TikTok Sinhala Lyrics Video Creator & Photo Editor Pro")]
 [assembly: AssemblyCompany("The_Black Hart Studio")]
 [assembly: AssemblyProduct("TikTok Studio Pro")]
-[assembly: AssemblyVersion("1.1.1.0")]
-[assembly: AssemblyFileVersion("1.1.1.0")]
+[assembly: AssemblyVersion("1.1.2.0")]
+[assembly: AssemblyFileVersion("1.1.2.0")]
 
 namespace TikTokStudioPro
 {
@@ -79,7 +79,7 @@ namespace TikTokStudioPro
                 }
             }
             catch { }
-            return "1.1.1";
+            return "1.1.2";
         }
 
         internal static bool IsBackendHealthy()
@@ -150,10 +150,21 @@ namespace TikTokStudioPro
 
         public SplashForm(string version, Icon icon)
         {
-            AutoScaleMode = AutoScaleMode.Font;
+            float dpiScale = 1.0f;
+            try
+            {
+                using (Graphics g = CreateGraphics())
+                {
+                    if (g.DpiX > 0) dpiScale = g.DpiX / 96.0f;
+                }
+            }
+            catch { }
+            Func<int, int> S = (px) => (int)Math.Round(px * dpiScale);
+
+            AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterScreen;
-            Size = new Size(400, 155);
+            ClientSize = new Size(S(420), S(164));
             BackColor = Color.FromArgb(14, 15, 22);
             ShowInTaskbar = false;
             TopMost = true;
@@ -162,12 +173,12 @@ namespace TikTokStudioPro
             Panel border = new Panel
             {
                 Dock = DockStyle.Fill,
-                Padding = new Padding(18),
+                Padding = new Padding(S(18)),
                 BackColor = Color.FromArgb(14, 15, 22)
             };
             border.Paint += (s, e) =>
             {
-                using (Pen pen = new Pen(Color.FromArgb(56, 189, 248), 2))
+                using (Pen pen = new Pen(Color.FromArgb(56, 189, 248), Math.Max(2f, dpiScale * 1.5f)))
                 {
                     e.Graphics.DrawRectangle(pen, 1, 1, border.Width - 3, border.Height - 3);
                 }
@@ -179,7 +190,7 @@ namespace TikTokStudioPro
                 Font = new Font("Segoe UI", 16f, FontStyle.Bold),
                 ForeColor = Color.White,
                 AutoSize = true,
-                Location = new Point(22, 22)
+                Location = new Point(S(22), S(20))
             };
 
             Label ver = new Label
@@ -188,7 +199,7 @@ namespace TikTokStudioPro
                 Font = new Font("Segoe UI", 9f, FontStyle.Regular),
                 ForeColor = Color.FromArgb(245, 158, 11),
                 AutoSize = true,
-                Location = new Point(24, 54)
+                Location = new Point(S(24), S(56))
             };
 
             _statusLabel = new Label
@@ -196,16 +207,18 @@ namespace TikTokStudioPro
                 Text = "Starting local studio engine...",
                 Font = new Font("Segoe UI", 9.5f, FontStyle.Regular),
                 ForeColor = Color.FromArgb(180, 195, 210),
-                AutoSize = true,
-                Location = new Point(24, 94)
+                AutoSize = false,
+                AutoEllipsis = true,
+                Location = new Point(S(24), S(96)),
+                Size = new Size(S(372), S(24))
             };
 
             ProgressBar bar = new ProgressBar
             {
                 Style = ProgressBarStyle.Marquee,
                 MarqueeAnimationSpeed = 24,
-                Location = new Point(24, 122),
-                Size = new Size(350, 10)
+                Location = new Point(S(24), S(128)),
+                Size = new Size(S(372), S(12))
             };
 
             border.Controls.Add(title);

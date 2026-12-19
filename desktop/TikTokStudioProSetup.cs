@@ -13,8 +13,8 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Windows Installer for TikTok Studio Pro")]
 [assembly: AssemblyCompany("The_Black Hart Studio")]
 [assembly: AssemblyProduct("TikTok Studio Pro Setup")]
-[assembly: AssemblyVersion("1.1.1.0")]
-[assembly: AssemblyFileVersion("1.1.1.0")]
+[assembly: AssemblyVersion("1.1.2.0")]
+[assembly: AssemblyFileVersion("1.1.2.0")]
 
 namespace TikTokStudioProSetup
 {
@@ -78,7 +78,7 @@ namespace TikTokStudioProSetup
                 }
             }
             catch { }
-            return "1.1.1";
+            return "1.1.2";
         }
 
         public static void ExtractPayload(string targetDir, Action<int, string> onProgress)
@@ -218,12 +218,23 @@ namespace TikTokStudioProSetup
         {
             _appVersion = ReadEmbeddedVersion();
 
-            AutoScaleMode = AutoScaleMode.Font;
+            float dpiScale = 1.0f;
+            try
+            {
+                using (Graphics g = CreateGraphics())
+                {
+                    if (g.DpiX > 0) dpiScale = g.DpiX / 96.0f;
+                }
+            }
+            catch { }
+            Func<int, int> S = (px) => (int)Math.Round(px * dpiScale);
+
+            AutoScaleMode = AutoScaleMode.None;
             Text = "TikTok Studio Pro Setup v" + _appVersion;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            Size = new Size(560, 420);
+            ClientSize = new Size(S(560), S(420));
             BackColor = Color.FromArgb(14, 15, 22);
             ForeColor = Color.White;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
@@ -232,7 +243,7 @@ namespace TikTokStudioProSetup
             Panel header = new Panel
             {
                 Dock = DockStyle.Top,
-                Height = 86,
+                Height = S(86),
                 BackColor = Color.FromArgb(20, 22, 32)
             };
             header.Paint += (s, e) =>
@@ -249,7 +260,7 @@ namespace TikTokStudioProSetup
                 Font = new Font("Segoe UI", 17f, FontStyle.Bold),
                 ForeColor = Color.White,
                 AutoSize = true,
-                Location = new Point(22, 16)
+                Location = new Point(S(22), S(14))
             };
             Label subtitle = new Label
             {
@@ -257,7 +268,7 @@ namespace TikTokStudioProSetup
                 Font = new Font("Segoe UI", 9.5f, FontStyle.Regular),
                 ForeColor = Color.FromArgb(245, 158, 11),
                 AutoSize = true,
-                Location = new Point(24, 52)
+                Location = new Point(S(24), S(52))
             };
             header.Controls.Add(title);
             header.Controls.Add(subtitle);
@@ -269,7 +280,7 @@ namespace TikTokStudioProSetup
                 Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(220, 225, 235),
                 AutoSize = true,
-                Location = new Point(24, 104)
+                Location = new Point(S(24), S(104))
             };
 
             string defaultDir = Path.Combine(
@@ -284,18 +295,19 @@ namespace TikTokStudioProSetup
                 BackColor = Color.FromArgb(26, 28, 38),
                 ForeColor = Color.White,
                 BorderStyle = BorderStyle.FixedSingle,
-                Location = new Point(24, 128),
-                Size = new Size(412, 26)
+                Location = new Point(S(24), S(130)),
+                Size = new Size(S(412), S(28))
             };
 
             _browseBtn = new Button
             {
                 Text = "Browse...",
+                Font = new Font("Segoe UI", 9f),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Color.FromArgb(38, 42, 56),
                 ForeColor = Color.White,
-                Location = new Point(444, 127),
-                Size = new Size(88, 28),
+                Location = new Point(S(444), S(129)),
+                Size = new Size(S(92), S(30)),
                 Cursor = Cursors.Hand
             };
             _browseBtn.FlatAppearance.BorderColor = Color.FromArgb(70, 78, 98);
@@ -318,7 +330,7 @@ namespace TikTokStudioProSetup
                 AutoSize = true,
                 ForeColor = Color.FromArgb(220, 225, 235),
                 Font = new Font("Segoe UI", 9.5f),
-                Location = new Point(24, 168)
+                Location = new Point(S(24), S(172))
             };
 
             _startMenuShortcut = new CheckBox
@@ -328,7 +340,7 @@ namespace TikTokStudioProSetup
                 AutoSize = true,
                 ForeColor = Color.FromArgb(220, 225, 235),
                 Font = new Font("Segoe UI", 9.5f),
-                Location = new Point(24, 194)
+                Location = new Point(S(24), S(200))
             };
 
             _launchAfter = new CheckBox
@@ -338,7 +350,7 @@ namespace TikTokStudioProSetup
                 AutoSize = true,
                 ForeColor = Color.FromArgb(220, 225, 235),
                 Font = new Font("Segoe UI", 9.5f),
-                Location = new Point(24, 220)
+                Location = new Point(S(24), S(228))
             };
 
             Label dataNote = new Label
@@ -348,9 +360,9 @@ namespace TikTokStudioProSetup
                 Font = new Font("Segoe UI", 8.5f),
                 ForeColor = Color.FromArgb(125, 211, 252),
                 BackColor = Color.FromArgb(18, 34, 48),
-                Padding = new Padding(10, 8, 10, 8),
-                Location = new Point(24, 252),
-                Size = new Size(508, 48)
+                Padding = new Padding(S(10), S(8), S(10), S(8)),
+                Location = new Point(S(24), S(262)),
+                Size = new Size(S(512), S(54))
             };
 
             _statusLabel = new Label
@@ -358,8 +370,10 @@ namespace TikTokStudioProSetup
                 Text = "Ready to install TikTok Studio Pro v" + _appVersion + ".",
                 Font = new Font("Segoe UI", 9f),
                 ForeColor = Color.FromArgb(180, 190, 205),
-                AutoSize = true,
-                Location = new Point(24, 310)
+                AutoSize = false,
+                AutoEllipsis = true,
+                Location = new Point(S(24), S(326)),
+                Size = new Size(S(512), S(22))
             };
 
             _progressBar = new ProgressBar
@@ -367,18 +381,19 @@ namespace TikTokStudioProSetup
                 Minimum = 0,
                 Maximum = 100,
                 Value = 0,
-                Location = new Point(24, 332),
-                Size = new Size(508, 12)
+                Location = new Point(S(24), S(352)),
+                Size = new Size(S(512), S(12))
             };
 
             _cancelBtn = new Button
             {
                 Text = "Cancel",
+                Font = new Font("Segoe UI", 9.5f),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Color.FromArgb(38, 42, 56),
                 ForeColor = Color.White,
-                Location = new Point(340, 352),
-                Size = new Size(90, 30),
+                Location = new Point(S(338), S(374)),
+                Size = new Size(S(94), S(32)),
                 Cursor = Cursors.Hand
             };
             _cancelBtn.FlatAppearance.BorderColor = Color.FromArgb(70, 78, 98);
@@ -391,8 +406,8 @@ namespace TikTokStudioProSetup
                 BackColor = Color.FromArgb(245, 158, 11),
                 ForeColor = Color.FromArgb(15, 15, 20),
                 Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
-                Location = new Point(438, 352),
-                Size = new Size(94, 30),
+                Location = new Point(S(440), S(374)),
+                Size = new Size(S(96), S(32)),
                 Cursor = Cursors.Hand
             };
             _installBtn.FlatAppearance.BorderSize = 0;
