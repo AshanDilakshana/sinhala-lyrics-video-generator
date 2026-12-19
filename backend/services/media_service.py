@@ -3,6 +3,7 @@ import json
 import logging
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -13,6 +14,23 @@ import yt_dlp
 from backend.config import create_resilient_async_client
 
 logger = logging.getLogger(__name__)
+
+
+async def _exec_subprocess(
+    cmd: List[str],
+    cwd: Optional[Path] = None,
+) -> Tuple[int, bytes, bytes]:
+    """Run a subprocess asynchronously without requiring ProactorEventLoop (safe under uvicorn --reload on Windows)."""
+    def _run() -> subprocess.CompletedProcess:
+        return subprocess.run(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            cwd=str(cwd) if cwd else None,
+        )
+
+    res = await asyncio.to_thread(_run)
+    return int(res.returncode), res.stdout or b"", res.stderr or b""
 
 
 def _resolve_venv_binary(binary_name: str) -> Optional[Path]:
@@ -474,13 +492,8 @@ async def get_video_stream_info(video_path: Path) -> Dict[str, Any]:
         str(video_path),
     ]
     try:
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        stdout, _ = await proc.communicate()
-        if proc.returncode != 0 or not stdout:
+        rc, stdout, _ = await _exec_subprocess(cmd)
+        if rc != 0 or not stdout:
             return {"width": 0, "height": 0, "codec": "", "fps": 0.0}
 
         data = json.loads(stdout.decode("utf-8", errors="replace"))
@@ -606,13 +619,8 @@ async def ensure_downloaded_video_quality(
             "+faststart",
             str(out_path),
         ]
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        _, stderr = await proc.communicate()
-        return proc.returncode or 0, stderr.decode("utf-8", errors="replace")
+        rc, _, stderr = await _exec_subprocess(cmd)
+        return rc, stderr.decode("utf-8", errors="replace")
 
     rc, err_msg = await _run_encode(force_cpu=False)
     if rc != 0:
@@ -1021,14 +1029,9 @@ async def extract_audio_from_video(
 
     cmd.extend(["-loglevel", "error", str(audio_path.resolve())])
 
-    process = await asyncio.create_subprocess_exec(
-        *cmd,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    _, stderr = await process.communicate()
+    rc, _, stderr = await _exec_subprocess(cmd)
 
-    if process.returncode != 0:
+    if rc != 0:
         err_msg = stderr.decode("utf-8", errors="replace")
         raise RuntimeError(f"FFmpeg audio extraction failed: {err_msg}")
 
@@ -1066,13 +1069,8 @@ async def get_media_duration(media_path: Path) -> float:
             "json",
             str(media_path),
         ]
-        process = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        stdout, _ = await process.communicate()
-        if process.returncode == 0 and stdout:
+        rc, stdout, _ = await _exec_subprocess(cmd)
+        if rc == 0 and stdout:
             try:
                 data = json.loads(stdout.decode("utf-8"))
                 return float(data.get("format", {}).get("duration", 30.0))
@@ -1082,14 +1080,7 @@ async def get_media_duration(media_path: Path) -> float:
     import re
 
     ffmpeg_bin = get_ffmpeg_binary()
-    proc = await asyncio.create_subprocess_exec(
-        ffmpeg_bin,
-        "-i",
-        str(media_path),
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    _, stderr = await proc.communicate()
+    _, _, stderr = await _exec_subprocess([ffmpeg_bin, "-i", str(media_path)])
     err_text = stderr.decode("utf-8", errors="replace")
     match = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", err_text)
     if match:
@@ -1200,24 +1191,25 @@ async def identify_song_with_shazam_detailed(
                         if dur - slice_start < 5.0:
                             continue
                         mid_wav = audio_path.parent / f"_shazam_slice_{int(ratio * 100)}.wav"
-                        proc = await asyncio.create_subprocess_exec(
-                            ffmpeg_bin,
-                            "-y",
-                            "-ss",
-                            f"{slice_start:.2f}",
-                            "-t",
-                            "10",
-                            "-i",
-                            str(audio_path.resolve()),
-                            "-ar",
-                            "44100",
-                            "-ac",
-                            "1",
-                            "-loglevel",
-                            "error",
-                            str(mid_wav),
+                        await _exec_subprocess(
+                            [
+                                ffmpeg_bin,
+                                "-y",
+                                "-ss",
+                                f"{slice_start:.2f}",
+                                "-t",
+                                "10",
+                                "-i",
+                                str(audio_path.resolve()),
+                                "-ar",
+                                "44100",
+                                "-ac",
+                                "1",
+                                "-loglevel",
+                                "error",
+                                str(mid_wav),
+                            ]
                         )
-                        await proc.communicate()
                         if mid_wav.exists():
                             try:
                                 res2 = await shazam.recognize(str(mid_wav), max_skew=0.12)

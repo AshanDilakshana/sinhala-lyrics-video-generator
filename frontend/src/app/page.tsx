@@ -805,13 +805,18 @@ export default function TikTokLyricsVideoEditor() {
   const [isFetchingVisualClip, setIsFetchingVisualClip] = useState<boolean>(false);
   const [visualFetchProgress, setVisualFetchProgress] = useState<number>(0);
   const [visualFetchMsg, setVisualFetchMsg] = useState<string | null>(null);
-  const [visualFetchQuality, setVisualFetchQuality] = useState<string>("1080");
+  const [visualFetchQuality, setVisualFetchQuality] = useState<string>("best");
   const [visualFetchIncludeAudio, setVisualFetchIncludeAudio] = useState<boolean>(true);
+  const [visualFetchIncludeLyrics, setVisualFetchIncludeLyrics] = useState<boolean>(false);
+  const [skipAutoLyricsOnRender, setSkipAutoLyricsOnRender] = useState<boolean>(false);
   const [visualQualityOptions, setVisualQualityOptions] = useState<
     { value: string; label: string }[]
   >([
-    { value: "1080", label: "1080p Full HD (Default)" },
     { value: "best", label: "Best Available (Original)" },
+    { value: "1080", label: "1080p Full HD" },
+    { value: "720", label: "720p HD" },
+    { value: "480", label: "480p SD" },
+    { value: "360", label: "360p (Low Data)" },
   ]);
   const [isProbingVisualQualities, setIsProbingVisualQualities] = useState<boolean>(false);
   const fetchVisualAbortRef = useRef<AbortController | null>(null);
@@ -1775,7 +1780,8 @@ export default function TikTokLyricsVideoEditor() {
         preferSecondaryDisplay,
       });
       if (!win) {
-        showToast("Popup blocked by browser — allow popups for localhost:8000 or use Float mode.");
+        const host = typeof window !== "undefined" ? window.location.host : "localhost:8000";
+        showToast(`Popup blocked by browser — allow popups for ${host} or use Float mode.`);
         return;
       }
       setIsFullscreenModal(false);
@@ -3407,10 +3413,13 @@ export default function TikTokLyricsVideoEditor() {
       }
       setIsProbingVisualQualities(false);
       setVisualQualityOptions([
-        { value: "1080", label: "1080p Full HD (Default)" },
         { value: "best", label: "Best Available (Original)" },
+        { value: "1080", label: "1080p Full HD" },
+        { value: "720", label: "720p HD" },
+        { value: "480", label: "480p SD" },
+        { value: "360", label: "360p (Low Data)" },
       ]);
-      setVisualFetchQuality("1080");
+      setVisualFetchQuality("best");
       return;
     }
 
@@ -3437,8 +3446,7 @@ export default function TikTokLyricsVideoEditor() {
             if (data.qualities.some((q: { value: string }) => q.value === prev)) {
               return prev;
             }
-            const opt1080 = data.qualities.find((q: { value: string }) => q.value === "1080");
-            return opt1080 ? opt1080.value : data.qualities[0].value;
+            return data.qualities[0].value;
           });
         }
       } catch {
@@ -3466,9 +3474,13 @@ export default function TikTokLyricsVideoEditor() {
     setIsFetchingVisualClip(true);
     setVisualFetchProgress(4);
     setVisualFetchMsg(
-      visualFetchIncludeAudio
-        ? "Connecting & downloading video + sound..."
-        : "Connecting & starting video download..."
+      visualFetchIncludeAudio && visualFetchIncludeLyrics
+        ? "Connecting & downloading video + music + lyrics..."
+        : visualFetchIncludeAudio
+          ? "Connecting & downloading video + music..."
+          : visualFetchIncludeLyrics
+            ? "Connecting & downloading video + lyrics..."
+            : "Connecting & starting video download..."
     );
     setUiError(null);
 
@@ -3497,6 +3509,7 @@ export default function TikTokLyricsVideoEditor() {
       formData.append("progress_id", progressId);
       formData.append("quality", visualFetchQuality);
       formData.append("include_audio", String(visualFetchIncludeAudio));
+      formData.append("include_lyrics", String(visualFetchIncludeLyrics));
       formData.append("language", language);
       const res = await fetch(`${API_BASE}/api/fetch-visual-clip`, {
         method: "POST",
@@ -3531,9 +3544,10 @@ export default function TikTokLyricsVideoEditor() {
       userModifiedMediaRef.current = true;
       setVisualFetchUrl("");
 
-      const songData = visualFetchIncludeAudio ? data.song : null;
-      if (songData && songData.song_id) {
-        // Video + extracted sound come from the exact same link:
+      const songData = visualFetchIncludeAudio || visualFetchIncludeLyrics ? data.song : null;
+      const resTag = data.resolution_label ? `${data.resolution_label} ` : "";
+      if (visualFetchIncludeAudio && songData && songData.song_id) {
+        // Video + extracted music come from the exact same link:
         // Load as a clean linked A/V clip so cutting the video also cuts audio & timeline duration!
         setVisualClips([clipFile]);
         setSelectedSingleClipIdx(null);
@@ -3566,39 +3580,71 @@ export default function TikTokLyricsVideoEditor() {
         setAudioStartSec(effectiveStart);
         setAudioStartText(formatMmSs(effectiveStart));
         setAudioMaxDurationSec(0);
-        setDetectedLyricsSource(songData.lyrics_source || null);
         if (songData.title) {
           setSongName(songData.title);
         }
         setArtistName(typeof songData.artist === "string" ? songData.artist : "");
         setSelectedStartLineIdx(-1);
 
+        if (visualFetchIncludeLyrics) {
+          setSkipAutoLyricsOnRender(false);
+          setDetectedLyricsSource(songData.lyrics_source || null);
+          const alignedLines = Array.isArray(songData.aligned_lines) ? songData.aligned_lines : [];
+          if (alignedLines.length > 0) {
+            setEditableTimeline(alignedLines);
+            setSelectedCaptionIdx(0);
+          } else {
+            setEditableTimeline([]);
+          }
+          setManualLyrics(
+            typeof songData.fetched_lyrics === "string" ? songData.fetched_lyrics : ""
+          );
+
+          const sourceInfo = songData.lyrics_source ? ` via ${songData.lyrics_source}` : "";
+          const syncMsg = `Synced "${songData.title || rawName}" (${songData.duration}s)${sourceInfo} with ${alignedLines.length} caption lines!`;
+          setSongFetchMsg(syncMsg);
+          const msg = `Loaded ${resTag}video + music "${songData.title || safeFileName}" (${data.duration}s) and added ${alignedLines.length} synced lyrics${sourceInfo}!`;
+          setVisualFetchMsg(msg);
+          showToast(msg);
+        } else {
+          setSkipAutoLyricsOnRender(true);
+          setDetectedLyricsSource(null);
+          setEditableTimeline([]);
+          setManualLyrics("");
+          const musicMsg = `Loaded music "${songData.title || rawName}" (${songData.duration}s) — no lyrics added.`;
+          setSongFetchMsg(musicMsg);
+          const msg = `Loaded ${resTag}video + music "${songData.title || safeFileName}" (${data.duration}s) (no lyrics)!`;
+          setVisualFetchMsg(msg);
+          showToast(msg);
+        }
+      } else if (!visualFetchIncludeAudio && visualFetchIncludeLyrics && songData) {
+        setSkipAutoLyricsOnRender(false);
+        setVisualClips((prev) => [...prev, clipFile]);
+        setDetectedLyricsSource(songData.lyrics_source || null);
+        if (songData.title) {
+          setSongName(songData.title);
+        }
+        if (typeof songData.artist === "string" && songData.artist) {
+          setArtistName(songData.artist);
+        }
         const alignedLines = Array.isArray(songData.aligned_lines) ? songData.aligned_lines : [];
         if (alignedLines.length > 0) {
           setEditableTimeline(alignedLines);
           setSelectedCaptionIdx(0);
-        } else {
-          setEditableTimeline([]);
         }
-        setManualLyrics(
-          typeof songData.fetched_lyrics === "string" ? songData.fetched_lyrics : ""
-        );
-
-        const resTag = data.resolution_label ? `${data.resolution_label} ` : "";
+        if (typeof songData.fetched_lyrics === "string" && songData.fetched_lyrics) {
+          setManualLyrics(songData.fetched_lyrics);
+        }
         const sourceInfo = songData.lyrics_source ? ` via ${songData.lyrics_source}` : "";
-        const syncMsg = `Synced "${songData.title || rawName}" (${songData.duration}s)${sourceInfo} with ${alignedLines.length} caption lines!`;
-        setSongFetchMsg(syncMsg);
-        const msg = `Loaded ${resTag}video + sound "${songData.title || safeFileName}" (${data.duration}s) and added ${alignedLines.length} synced lyrics${sourceInfo}!`;
+        const msg = `Loaded ${resTag}video "${safeFileName}" (${data.duration}s) + ${alignedLines.length} synced lyrics${sourceInfo} (music unchanged)!`;
         setVisualFetchMsg(msg);
         showToast(msg);
-      } else if (visualFetchIncludeAudio && data.audio_warning) {
-        const resTag = data.resolution_label ? `${data.resolution_label} ` : "";
+      } else if ((visualFetchIncludeAudio || visualFetchIncludeLyrics) && data.audio_warning) {
         setVisualClips((prev) => [...prev, clipFile]);
-        const msg = `Loaded ${resTag}video "${safeFileName}" (${data.duration}s) — audio/lyrics skipped (${data.audio_warning})`;
+        const msg = `Loaded ${resTag}video "${safeFileName}" (${data.duration}s) — music/lyrics skipped (${data.audio_warning})`;
         setVisualFetchMsg(msg);
         showToast(msg);
       } else {
-        const resTag = data.resolution_label ? `${data.resolution_label} ` : "";
         setVisualClips((prev) => [...prev, clipFile]);
         const msg = `Loaded ${resTag}video "${safeFileName}" (${data.duration}s)!`;
         setVisualFetchMsg(msg);
@@ -4235,6 +4281,9 @@ export default function TikTokLyricsVideoEditor() {
       if (editableTimeline.length > 0) {
         formData.append("custom_lines_json", JSON.stringify(editableTimeline));
       }
+      const effectiveSkipLyrics =
+        skipAutoLyricsOnRender && editableTimeline.length === 0 && !effectiveManual;
+      formData.append("skip_lyrics", String(effectiveSkipLyrics));
 
       formData.append("frame_layout", frameLayout);
       formData.append("color_grade", colorGrade);
@@ -5659,7 +5708,13 @@ export default function TikTokLyricsVideoEditor() {
                     🌐 Fetch Video from Link (TikTok / YouTube)
                   </span>
                   <span className="text-[10px] text-zinc-500">
-                    {visualFetchIncludeAudio ? "Video + Sound + Auto-Lyrics" : "Video clip only"}
+                    {visualFetchIncludeAudio && visualFetchIncludeLyrics
+                      ? "Video + Music + Lyrics"
+                      : visualFetchIncludeAudio
+                        ? "Video + Music"
+                        : visualFetchIncludeLyrics
+                          ? "Video + Lyrics"
+                          : "Video clip only"}
                   </span>
                 </div>
                 <div className="flex gap-1.5">
@@ -5683,12 +5738,16 @@ export default function TikTokLyricsVideoEditor() {
                     className="shrink-0 rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-extrabold text-black transition hover:bg-sky-400 disabled:opacity-40"
                   >
                     {isFetchingVisualClip
-                      ? visualFetchIncludeAudio
+                      ? visualFetchIncludeLyrics
                         ? "Analyzing..."
                         : "Fetching..."
-                      : visualFetchIncludeAudio
-                        ? "Fetch + Lyrics"
-                        : "Fetch Video"}
+                      : visualFetchIncludeAudio && visualFetchIncludeLyrics
+                        ? "Fetch All"
+                        : visualFetchIncludeAudio
+                          ? "Fetch + Music"
+                          : visualFetchIncludeLyrics
+                            ? "Fetch + Lyrics"
+                            : "Fetch Video"}
                   </button>
                   {isFetchingVisualClip && (
                     <button
@@ -5700,40 +5759,52 @@ export default function TikTokLyricsVideoEditor() {
                     </button>
                   )}
                 </div>
-                <label className="flex cursor-pointer items-center gap-2 pt-0.5 text-[11px] text-zinc-300 select-none">
-                  <input
-                    type="checkbox"
-                    checked={visualFetchIncludeAudio}
-                    onChange={(e) => setVisualFetchIncludeAudio(e.target.checked)}
-                    disabled={isFetchingVisualClip}
-                    className="h-3.5 w-3.5 rounded border-zinc-700 bg-zinc-900 accent-sky-400"
-                  />
-                  <span>
-                    🎵 Fetch sound, analyze song &amp; auto-add synced lyrics
-                  </span>
-                </label>
                 {visualFetchUrl.trim().length > 0 && (
-                  <div className="flex items-center gap-2 pt-0.5">
-                    <label className="shrink-0 text-[10px] font-semibold text-zinc-400">
-                      Quality:
-                    </label>
-                    <select
-                      value={visualFetchQuality}
-                      onChange={(e) => setVisualFetchQuality(e.target.value)}
-                      disabled={isFetchingVisualClip}
-                      className="flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-[11px] text-zinc-100 focus:border-sky-400 focus:outline-none disabled:opacity-50"
-                    >
-                      {visualQualityOptions.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                    {isProbingVisualQualities && (
-                      <span className="shrink-0 text-[10px] text-sky-400 animate-pulse">
-                        Checking...
-                      </span>
-                    )}
+                  <div className="space-y-2 rounded-lg border border-zinc-800/80 bg-zinc-900/60 p-2.5">
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                      <label className="flex cursor-pointer items-center gap-2 text-[11px] text-zinc-200 select-none">
+                        <input
+                          type="checkbox"
+                          checked={visualFetchIncludeAudio}
+                          onChange={(e) => setVisualFetchIncludeAudio(e.target.checked)}
+                          disabled={isFetchingVisualClip}
+                          className="h-3.5 w-3.5 rounded border-zinc-700 bg-zinc-900 accent-sky-400"
+                        />
+                        <span>🎵 Include Music</span>
+                      </label>
+                      <label className="flex cursor-pointer items-center gap-2 text-[11px] text-zinc-200 select-none">
+                        <input
+                          type="checkbox"
+                          checked={visualFetchIncludeLyrics}
+                          onChange={(e) => setVisualFetchIncludeLyrics(e.target.checked)}
+                          disabled={isFetchingVisualClip}
+                          className="h-3.5 w-3.5 rounded border-zinc-700 bg-zinc-900 accent-amber-400"
+                        />
+                        <span>📝 Include Lyrics</span>
+                      </label>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <label className="shrink-0 text-[10px] font-semibold text-zinc-400">
+                        Quality:
+                      </label>
+                      <select
+                        value={visualFetchQuality}
+                        onChange={(e) => setVisualFetchQuality(e.target.value)}
+                        disabled={isFetchingVisualClip}
+                        className="flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-[11px] text-zinc-100 focus:border-sky-400 focus:outline-none disabled:opacity-50"
+                      >
+                        {visualQualityOptions.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      {isProbingVisualQualities && (
+                        <span className="shrink-0 text-[10px] text-sky-400 animate-pulse">
+                          Checking...
+                        </span>
+                      )}
+                    </div>
                   </div>
                 )}
                 {(isFetchingVisualClip || visualFetchMsg) && (

@@ -19,7 +19,7 @@ from backend.models import (
     get_frame_layout_geometry,
 )
 from backend.services.hardware_service import get_video_encode_args, get_video_encoder_info
-from backend.services.media_service import get_ffmpeg_binary, get_media_duration
+from backend.services.media_service import _exec_subprocess, get_ffmpeg_binary, get_media_duration
 from backend.services.subtitle_service import watermark_uses_bitmap_overlay
 
 logger = logging.getLogger(__name__)
@@ -52,29 +52,17 @@ async def _run_ffmpeg_video_encode(
     enc_info = get_video_encoder_info()
     use_gpu = enc_info["mode"] == "gpu"
     cmd = build_cmd(get_video_encode_args(quality=quality, force_cpu=not use_gpu))
-    proc = await asyncio.create_subprocess_exec(
-        *cmd,
-        cwd=str(cwd.resolve()) if cwd else None,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    _, stderr = await proc.communicate()
-    if proc.returncode != 0 and use_gpu:
+    rc, _, stderr = await _exec_subprocess(cmd, cwd=cwd.resolve() if cwd else None)
+    if rc != 0 and use_gpu:
         logger.warning(
             "GPU video encoder '%s' failed (rc=%s); retrying seamlessly on CPU (libx264): %s",
             enc_info["encoder"],
-            proc.returncode,
+            rc,
             stderr.decode("utf-8", errors="replace")[-220:],
         )
         cpu_cmd = build_cmd(get_video_encode_args(quality=quality, force_cpu=True))
-        proc = await asyncio.create_subprocess_exec(
-            *cpu_cmd,
-            cwd=str(cwd.resolve()) if cwd else None,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        _, stderr = await proc.communicate()
-    return int(proc.returncode or 0), stderr
+        rc, _, stderr = await _exec_subprocess(cpu_cmd, cwd=cwd.resolve() if cwd else None)
+    return int(rc or 0), stderr
 
 
 def _build_css_vignette_layer(card_w: int, card_h: int) -> Image.Image:
@@ -755,26 +743,25 @@ async def _build_smooth_looped_video_to_duration(
                 encoding="utf-8",
             )
             full_looped = job_temp_dir / "full_looped_visual.mp4"
-            c_proc = await asyncio.create_subprocess_exec(
-                ffmpeg_bin,
-                "-y",
-                "-f",
-                "concat",
-                "-safe",
-                "0",
-                "-i",
-                str(loop_list_txt.resolve()),
-                "-c",
-                "copy",
-                "-loglevel",
-                "error",
-                str(full_looped.resolve()),
-                cwd=str(job_temp_dir.resolve()),
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
+            c_rc, _, _ = await _exec_subprocess(
+                [
+                    ffmpeg_bin,
+                    "-y",
+                    "-f",
+                    "concat",
+                    "-safe",
+                    "0",
+                    "-i",
+                    str(loop_list_txt.resolve()),
+                    "-c",
+                    "copy",
+                    "-loglevel",
+                    "error",
+                    str(full_looped.resolve()),
+                ],
+                cwd=job_temp_dir.resolve(),
             )
-            await c_proc.communicate()
-            if c_proc.returncode == 0 and full_looped.exists():
+            if c_rc == 0 and full_looped.exists():
                 return full_looped
 
     # Option B: Smooth Crossfade Replay (Default & Fallback)
@@ -844,26 +831,25 @@ async def _build_smooth_looped_video_to_duration(
                 loop_list_txt.write_text("\n".join(entries), encoding="utf-8")
 
                 full_looped = job_temp_dir / "full_looped_visual.mp4"
-                c_proc = await asyncio.create_subprocess_exec(
-                    ffmpeg_bin,
-                    "-y",
-                    "-f",
-                    "concat",
-                    "-safe",
-                    "0",
-                    "-i",
-                    str(loop_list_txt.resolve()),
-                    "-c",
-                    "copy",
-                    "-loglevel",
-                    "error",
-                    str(full_looped.resolve()),
-                    cwd=str(job_temp_dir.resolve()),
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
+                c_rc, _, _ = await _exec_subprocess(
+                    [
+                        ffmpeg_bin,
+                        "-y",
+                        "-f",
+                        "concat",
+                        "-safe",
+                        "0",
+                        "-i",
+                        str(loop_list_txt.resolve()),
+                        "-c",
+                        "copy",
+                        "-loglevel",
+                        "error",
+                        str(full_looped.resolve()),
+                    ],
+                    cwd=job_temp_dir.resolve(),
                 )
-                await c_proc.communicate()
-                if c_proc.returncode == 0 and full_looped.exists():
+                if c_rc == 0 and full_looped.exists():
                     looped_dur = await get_media_duration(full_looped)
                     logger.info(
                         "Built smooth crossfade replay video: %.2fs -> %.2fs (song target=%.2fs)",
@@ -1042,13 +1028,8 @@ async def slice_audio_by_segments(
         "error",
         str(output_path.resolve()),
     ]
-    proc = await asyncio.create_subprocess_exec(
-        *cmd,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    _, stderr = await proc.communicate()
-    if proc.returncode != 0:
+    rc, _, stderr = await _exec_subprocess(cmd)
+    if rc != 0:
         raise RuntimeError(
             f"Failed to slice linked audio by video cuts: {stderr.decode('utf-8', errors='replace')}"
         )
@@ -1291,14 +1272,8 @@ async def prepare_concatenated_visual_source(
                 "error",
                 str(stitched_path.resolve()),
             ]
-            proc = await asyncio.create_subprocess_exec(
-                *concat_cmd,
-                cwd=str(job_temp_dir.resolve()),
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            _, stderr = await proc.communicate()
-            if proc.returncode != 0:
+            rc, _, stderr = await _exec_subprocess(concat_cmd, cwd=job_temp_dir.resolve())
+            if rc != 0:
                 raise RuntimeError(
                     f"Failed to stitch AI clips: {stderr.decode('utf-8', errors='replace')}"
                 )
